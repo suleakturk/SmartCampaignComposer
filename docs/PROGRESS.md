@@ -2,15 +2,15 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-05, from the repository at commit `a9e806a` (Phase 3), clean working tree before this file was updated.
+Last updated: 2026-12-05, from the working tree on top of commit `8aa1a9a`. **Phase 4 is implemented but not committed.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `a9e806a` "feat: add mock provider with idempotency, rate limit and chaos (phase 3)", on top of `ae13eba` (docs) |
-| Working tree | Clean at commit `a9e806a`; this file's own hash update is uncommitted |
+| Last commit | `8aa1a9a` "docs: record phase 3 commit in progress", on top of `a9e806a` (Phase 3) |
+| Working tree | Phase 4 uncommitted: 4 modified files (`cmd/worker/main.go`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, `DECISIONS.md`) plus this file, 19 new files under `internal/ratelimit`, `internal/delivery`, `internal/dispatch` |
 | Remote `origin/main` | `git push origin main` succeeded (`ae13eba..a9e806a`) and `git branch -vv` shows `main` level with `origin/main`. GitHub Actions for this push was not looked at |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
@@ -25,6 +25,7 @@ Commits so far:
 | `0dfe0d8` | Phase 2: segment, content, audience (28 files) |
 | `ae13eba` | `CLAUDE.md` and `docs/PROGRESS.md` |
 | `a9e806a` | Phase 3: mock provider (19 files: 9 modified, 10 new) |
+| `8aa1a9a` | `docs/PROGRESS.md`: Phase 3 commit recorded |
 
 ## Phase status
 
@@ -34,8 +35,8 @@ Commits so far:
 | 1. Schema and seed | Done | `912642b` |
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
 | 3. Mock provider | Done, reviewed by the user | `a9e806a` |
-| 4. Delivery core | **Next, not started** | |
-| 5. LLM layer | Not started | |
+| 4. Delivery core | **Done, review fixes applied, awaiting the user's review** | not committed |
+| 5. LLM layer | Next, not started (needs approval) | |
 | 6. Campaign service and API | Not started | |
 | 7. End-to-end reliability | Not started | |
 | 8. Frontend | Not started | |
@@ -66,9 +67,49 @@ Commits so far:
 - Design changes recorded in `ARCHITECTURE.md` §3, §4.4 item 5, §4.6, §7.8, §10 and `DECISIONS.md` D-12 (hash computed by the provider only, replay answered before rate limit and chaos, permanent payload rejections recorded, key-based chaos determinism). **Deviation from the earlier text:** the worker no longer sends `X-Payload-Hash` (Phase 4 must not).
 - No migration changed; the code matches the existing `provider` migration (it never writes `http_status=422`, which the CHECK still allows).
 
+### Phase 4: delivery core (not committed)
+- `internal/ratelimit`: `clock.go` (`Clock`, `RealClock`, `FakeClock`), `gate.go` (start gate: sliding-window log, at most N admissions in any `StartWindow` = 1 s + 50 ms, takes a deadline, records nothing on cancel or expiry), `pacer.go` (own GCRA-like pacer, burst 1; a 429 halves the rate down to `min(10, max)`, +10/s every 5 s from the last change; a rate change reschedules from the last start, so no burst after a 429). No new dependency (`golang.org/x/time/rate` was not added).
+- `internal/delivery`: `policy.go` (response and error classification, `Decide` retry decision, full-jitter backoff, `Retry-After` parsing and clamping); `queue.go` (claim with the §7.3 CTE, claim and pre-send take a `DB` (the dispatcher passes the lock session), result transaction fenced by `lease_token`, `ReleaseAfterFailedPreSend` (immediate release after a pre-send error), `ReleaseLeases` by token, deadline sweeper, campaign finisher with `cancelled_outcome_unknown`, `CancelCampaign` for Phase 6, queue depth). `reservation.go`: single-use `Reservation` returned by pre-send; `Start` and `Undo` settle it once (atomic CAS); `Undo` locks the row by lease token, checks the campaign status, deletes exactly the open attempt record (otherwise rolls back) and sets `cancelled/campaign_cancelled` for a cancelled campaign, else `pending`/`retry_scheduled`. `deliverytest/fixtures.go`: integration fixtures.
+- `internal/dispatch`: `lock.go` (per-channel session advisory lock on a dedicated connection, `application_name` with the worker id, heartbeat via `pg_locks`; a one-slot semaphore serialises heartbeat and transactions on that connection, and a busy tick is skipped, not counted as a loss), `provider.go` (`prepare` builds the request before the gate, `do` sends it; HTTP client: `Idempotency-Key` only, no hash header, `GetBody = nil` so net/http never re-sends silently), `dispatcher.go` (lock loop, handover grace; claim → semaphore → pre-send on the lock session → pacer → prepare → start gate with the reservation deadline → `Start` → HTTP; started requests always finish and are recorded; an unstarted reservation is undone on shutdown, lock loss, cancellation or expiry), `maintenance.go` (deadline sweeper every 10 s, campaign finisher every 5 s).
+- `cmd/worker`: SMS and e-mail dispatchers, maintenance loop, `/healthz`, structured `slog`, graceful shutdown. Worker id = hostname + 4 random bytes.
+- Design changes recorded in `ARCHITECTURE.md` §7.1, §7.2, §7.3, §7.4, §7.6, §7.7 and "Sağlık ve metrikler", and in `DECISIONS.md` D-09, D-10, D-17, D-18:
+  - own pacer; order pre-send → token (consent window grows from microseconds to at most one pacer interval);
+  - heartbeat checks `pg_locks` instead of `SELECT 1`;
+  - **handover grace** (heartbeat interval + timeout + 1 s, 4 s by default) before a new owner's first request, because a server-side session termination frees the lock immediately while the old owner is still running;
+  - a reservation whose request never started (shutdown, lock loss, expiry) is taken back instead of the earlier "expire the lease and count it as ambiguous";
+  - **review fixes (same phase):** start gate as the hard cap right before the HTTP start (D-10, §7.2); claim and pre-send on the lock session, so a pre-send cannot commit after the lock is lost (B1 fence, D-10, §7.1); `ReservationTTL` = 2 × `StartWindow` and handover grace = max(heartbeat interval + timeout, `ReservationTTL`) + 1 s, so the grace no longer depends on the old worker's heartbeat settings; single-use reservation and campaign-aware undo (D-17, D-18, §7.3, §7.4);
+  - cancelled campaign + ambiguous result → `cancelled_outcome_unknown`; a permanent rejection stays `failed/rejected` even after cancellation.
+- Deferred to Phase 6 by the user's decision: worker `/readyz`, `/metrics`, `/api/v1/health/delivery`.
+- No migration changed.
+
 ## Test results
 
-Run on 2026-12-05 against the Phase 3 tree later committed as `a9e806a` (no code changed after these runs; only this file and the commit message were written):
+Run on 2026-12-05 against the current (uncommitted) Phase 4 working tree, after the review fixes:
+
+| Command | Result |
+|---|---|
+| `make check` (vet, golangci-lint v2.15.0, build, `go test -race -count=1 -tags integration ./...` against the compose Postgres, web lint/typecheck/build/Vitest, compose config, test inventory) | exit 0; golangci-lint **0 issues**; web Vitest 2 of 2 |
+| `go test -count=1 -race -tags integration -v ./...` (compose Postgres, through Docker) | **200 top-level tests, 494 subtests, 0 failures, 0 skips** |
+| `go test -race -tags integration -count=3 -v` on `./internal/dispatch/ ./internal/ratelimit/ ./internal/delivery/...` | passed (stability check; not a proof that no flake exists) |
+| `go test -count=1 -race` (no build tag) on `ratelimit`, `delivery`, `dispatch` | 26 top-level tests, 0 failures (the 40 integration tests are not part of it) |
+
+Per package (top-level / subtests): `audience` 14/23, `config` 12/33, `contact` 3/0, `content` 25/211, `delivery` 27/53 (6 unit + 21 integration), `dispatch` 23/3 (4 unit + 19 integration), `httpserver` 3/2, `mockprovider` 40/39, `ratelimit` 16/0, `seed` 8/0, `segment` 15/67, `store` 14/63.
+
+Mutation check: pointing claim and pre-send at the pool instead of the lock session made both fence tests (`TestSession_OldOwnerCannotClaimOrPreSendAfterLosingTheLock`, `TestSession_LockLostBetweenOwnershipCheckAndCommit`) fail; the code was restored.
+
+Measured in the dispatch integration tests (real Postgres, real mock provider, `-race`; timings vary per run):
+- 60 requests at 20/s: at most 19 HTTP starts in any sliding 1 s window (asserted bound: the limit itself, 20).
+- SMS at 15/s and e-mail at 20/s at the same time: each channel stayed within its own limit (at most 15 and 19 per 1 s window); combined 22–29 per window; neither channel waited for the other.
+- Full rate against a provider limit of exactly 100/s: `window_throttled = 0`; at most 90–91 client starts in a 1 s window under `-race` (pre-send latency, not the gate, is the ceiling there).
+- Lock loss through `pg_terminate_backend` at rate 50: gap between the old owner's last start and the new owner's first start 2.44–2.52 s; at most 46 starts in any 1 s window across both owners.
+- Fence test without grace or heartbeat: after its session was gone the old owner started 0–1 requests (a reservation already admitted before the loss), no new pre-send committed.
+- Concurrent `Start`/`Undo` on one reservation (40 races): exactly one wins every time (Start won 12–17).
+
+What the Phase 4 tests do **not** prove: the provider-side bound assumes the delay between the gate and the provider's arrival varies by less than 50 ms; this was not tested under network jitter, CPU throttling or a VM pause. The handover grace was only tested with a live old process, not with a frozen one, a GC pause or a stopped monotonic clock between the expiry check and the HTTP start. The network-partition case (keepalive, ~25 s) was not simulated. No run used production timings (2 s / 1 s heartbeat, 100/s, 30 s lease). `cmd/worker` itself has no automated test and was not started with `docker compose`.
+
+### Phase 3 test results (historical)
+
+Run on 2026-12-05 against the Phase 3 tree later committed as `a9e806a`:
 
 | Command | Result |
 |---|---|
@@ -81,7 +122,7 @@ Per package (top-level / subtests): `audience` 14/23, `config` 12/33, `contact` 
 
 Two checks beyond the suite: deliberately removing the slot release and, separately, the per-key lock made `TestSend_TwoProcessesRaceOnOneKeyAndTheLoserGivesItsSlotBack` and `TestSend_ConcurrentSameKeyAcceptsExactlyOnce` fail, then the code was restored. A manual smoke test built the `mock-provider` image with `docker compose up -d --build mock-provider` and used `curl` for accept, byte-identical replay with `Idempotent-Replay: true`, 422 for a different payload, `/admin/stats`, `/admin/reset`, and 404 on `/admin/stats` with `PROVIDER_ADMIN` unset. That smoke test is not automated.
 
-Go packages **without tests**: `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` (test helper). Tests for the `cmd/*` binaries arrive with phases 4 and 6 (`cmd/mockprovider` is wiring; its behaviour is tested through `internal/mockprovider`).
+Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` and `internal/delivery/deliverytest` (test helpers). `cmd/worker`'s behaviour runs through the `internal/dispatch` integration tests, but `main` (signals, `/healthz`, both dispatchers together) is not tested.
 
 `audience` SQL paths run only with `-tags integration`; plain `go test ./...` does not execute them.
 
@@ -96,9 +137,21 @@ Decisions and work that are not done:
 Not verified:
 - GitHub Actions results (see above).
 - The real Claude API and the planned `anthropic-sdk-go` integration; nothing calls the API yet and the SDK is not in `go.mod`.
-- A full `docker compose up` of every service was not run. Only `mock-provider` (with its `postgres` and `migrate` dependencies) was built and started for the smoke test; `api`, `worker` and `web` were not started in this phase.
+- A full `docker compose up` of every service was not run. In Phase 4 the `worker` image was not built or started; only `go build` and the tests ran.
 
 ## Known technical limitations and debt
+
+Phase 4:
+- **New work after a lock loss is fenced by the database; already admitted reservations by time.** Claim and pre-send commit only on the lock session, so the old owner cannot reserve anything after losing the lock. A reservation it made before the loss may still start until its `ReservationTTL` (2.1 s) runs out; the new owner's grace (default 4 s) covers that. This holds only if both workers run the same code constants, the monotonic clock keeps running, and the process does not freeze between the expiry check and the HTTP start. A frozen process can still exceed the channel rate briefly during a handover. Duplicate acceptance is still prevented by `lease_token` fencing and provider idempotency.
+- **The heartbeat timeout really loses the lock.** If the `pg_locks` query times out, pgx closes the connection, which releases the advisory lock; the worker then stops and re-acquires. Not a false alarm, but a slow database can cause handovers.
+- **The 100/s bound is exact at the client, conditional at the provider.** The start gate records at most N starts in any 1.05 s window, hence at most N in any 1 s window. The provider sees at most N per second only if the delay from the gate to its arrival varies by less than 50 ms (TCP retransmission, CPU throttling or a VM pause can exceed that); a resulting 429 slows the pacer down and is retried. The margin costs about 4.8 % (at most ~95.2/s). Throughput is also limited by pre-send latency: ~91/s was measured under `-race` against a limit of 100.
+- **Consent and cancellation window** between pre-send commit and the HTTP start is at most `ReservationTTL` (2.1 s), normally one pacer interval plus the gate wait (D-09, D-18). A cancellation during that wait is honoured by the undo (`cancelled/campaign_cancelled`); a consent revoked during it is not re-checked.
+- **Over-counting remains for crashes.** A process that dies between pre-send commit and the HTTP start leaves an `in_flight` row that is reclaimed as ambiguous (D-17). If an undo itself fails (database error during shutdown), the reservation stays settled and the row comes back after the lease expires, counted as ambiguous. `delivery_attempts` is not append-only: an undo deletes the open attempt record of a request that never started.
+- A response whose status arrived but whose body could not be read is classified ambiguous. A sent row keeps the previous attempt's `last_error_code` as history.
+- `cancelled_outcome_unknown` for a dead worker's row is applied by the campaign finisher only after the lease expires (30 s by default), so a cancelled campaign can show non-terminal rows for that long.
+- Fixed intervals (idle poll 500 ms, lock retry 2 s, handover margin 1 s, DB timeout 10 s, sweeper 10 s, finisher 5 s) are constants, not configuration.
+- No metrics yet (Phase 6); observability is `slog` only.
+- The jitter source for backoff is `math/rand/v2` (not cryptographic; deliberate, with a lint exception).
 
 Phase 3:
 - **Counters, the per-key request numbers and chaos rules live in memory** and vanish on restart or `POST /admin/reset`. Only `idempotency_records` is persistent. After a restart `nth_request_for_key` starts again at 1 for an existing key.
@@ -121,10 +174,10 @@ Phase 2:
 - Segment time windows use `now - n days` on `timestamptz`; this assumes a UTC session time zone (the compose database is UTC).
 - City validity depends on the caller passing the set of codes from the `cities` table to `segment.Validate`; `segment.Compile` does not check it.
 
-Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): lock-handover timing is designed but not implemented or tested (Phase 4); single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
+Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 4, delivery core
+## Next: Phase 5, LLM layer
 
-Scope and verification tests are in the Phase 4 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/delivery`, `internal/ratelimit`, `internal/dispatch` and `cmd/worker` (claim and lease, pacer at 100/s with burst 1, pre-send and result transactions, retry decision, deadline sweeper, per-channel advisory lock). Design in `ARCHITECTURE.md` §7. It sends `Idempotency-Key` only, with no hash header (see Phase 3).
+Scope from the Phase 5 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/llm` (`mock`, `anthropic`, repair loop). Verification tests: success after repair, repair exhausted, broken JSON, timeout, stream fixture parsing. It adds the planned `anthropic-sdk-go` dependency and uses model `claude-sonnet-5-5`.
 
-Do not start it until the user approves Phase 4.
+Do not start it until the user has reviewed Phase 4 and approves Phase 5.

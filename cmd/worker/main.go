@@ -1,20 +1,25 @@
-// Command worker runs the per-channel delivery dispatchers.
-//
-// Phase 0: loads and validates configuration (fail fast) and serves
-// GET /healthz. Dispatching arrives in Phase 4.
+// Command worker runs the per-channel delivery dispatchers and the
+// maintenance jobs (deadline sweeper, campaign finisher). See
+// internal/dispatch and internal/delivery.
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"smartcampaigncomposer/internal/config"
+	"smartcampaigncomposer/internal/delivery"
+	"smartcampaigncomposer/internal/dispatch"
 	"smartcampaigncomposer/internal/httpserver"
+	"smartcampaigncomposer/internal/store"
 )
 
 func main() {
@@ -25,11 +30,23 @@ func main() {
 	}
 }
 
+func workerID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "worker"
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return host + "-" + hex.EncodeToString(b)
+}
+
 func run(logger *slog.Logger) error {
 	cfg, err := config.LoadWorker(config.FromEnv)
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
+	id := workerID()
+	logger = logger.With("worker_id", id)
 	logger.Info("configuration loaded",
 		"addr", cfg.HTTPAddr,
 		"rate_limit_per_channel", cfg.RateLimitPerChannel,
@@ -40,7 +57,49 @@ func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	pool, err := store.OpenPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	defer pool.Close()
+
+	timings := dispatch.DefaultTimings(cfg.LockHeartbeatInterval, cfg.LockHeartbeatTimeout)
+	var wg sync.WaitGroup
+	for _, ch := range []string{"sms", "email"} {
+		d := dispatch.New(dispatch.Config{
+			Channel:         ch,
+			WorkerID:        id,
+			DatabaseURL:     cfg.DatabaseURL,
+			Pool:            pool,
+			ProviderBaseURL: cfg.ProviderBaseURL,
+			Policy:          delivery.PolicyFromConfig(cfg),
+			RateLimit:       cfg.RateLimitPerChannel,
+			Concurrency:     cfg.DispatchConcurrency,
+			ClaimBatch:      cfg.ClaimBatch,
+			SendTimeout:     cfg.SendTimeout,
+			Timings:         timings,
+			Logger:          logger,
+		})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = d.Run(ctx)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		dispatch.RunMaintenance(ctx, pool, dispatch.DefaultSweepInterval, dispatch.DefaultFinishInterval, logger)
+	}()
+
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, "worker")
-	return httpserver.Run(ctx, logger, cfg.HTTPAddr, mux)
+	serveErr := httpserver.Run(ctx, logger, cfg.HTTPAddr, mux)
+
+	// Dispatchers finish their started requests and hand back unstarted
+	// leases before the pool closes.
+	stop()
+	wg.Wait()
+	logger.Info("worker stopped")
+	return serveErr
 }

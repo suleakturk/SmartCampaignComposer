@@ -371,33 +371,44 @@ COMMIT;
 ### 7.1 Kanal başına advisory lock
 
 - **Ayrı lock'lar.** İki-argümanlı form kullanılır: `pg_try_advisory_lock(73501, 1)` SMS için, `pg_try_advisory_lock(73501, 2)` e-posta için. `73501` uygulamanın lock namespace'idir, sabittir. SMS ve e-posta dispatcher'ları birbirinden bağımsızdır: biri başka bir worker'da, diğeri bu worker'da olabilir.
-- **Ayrılmış bağlantı.** Session-level lock bağlantıya bağlıdır. Bu yüzden her dispatcher `pgx.Connect` ile **havuz dışı, kendine ait** bir bağlantı açar ve lock'ı bunun üzerinde alır. Havuz bağlantısı kullanılmaz, çünkü havuz bağlantıyı başka işlere verebilir ya da kapatabilir ve lock sessizce kaybolur. Claim, pre-send ve sonuç sorguları normal havuzdan gider.
-- **Worker süresince tutulur.** Lock, dispatcher yaşadığı sürece tutulur. Graceful shutdown sırasında açıkça bırakılır: önce yeni claim durdurulur, sonra uçuştaki istekler beklenir, lease'i alınmış ama gönderilmemiş satırlar `pending`'e iade edilir, en son `pg_advisory_unlock` çağrılır ve bağlantı kapatılır.
-- **Heartbeat.** Lock bağlantısında her `LOCK_HEARTBEAT_INTERVAL` aralığında `SELECT 1` çalıştırılır (`LOCK_HEARTBEAT_TIMEOUT` ile). Başarısız olursa dispatcher **lock'ın kaybedildiğini varsayar**: pacer hemen durur, yeni istek başlatılmaz, bağlantı kapatılır ve yeniden lock alma döngüsüne girilir.
+- **Ayrılmış bağlantı.** Session-level lock bağlantıya bağlıdır. Bu yüzden her dispatcher `pgx.Connect` ile **havuz dışı, kendine ait** bir bağlantı açar ve lock'ı bunun üzerinde alır. Havuz bağlantısı kullanılmaz, çünkü havuz bağlantıyı başka işlere verebilir ya da kapatabilir ve lock sessizce kaybolur. **Claim ve pre-send transaction'ları bu lock oturumunda çalışır** (aşağıda "Lock oturumu fence'i"). Sonuç, geri alma, lease iadesi ve bakım sorguları normal havuzdan gider, çünkü lock kaybından sonra da çalışmaları gerekir ve hepsi `lease_token` ile korunur. Lock bağlantısının `application_name` değeri `scc-worker <kanal> <worker_id>` olur (63 karaktere kırpılır), böylece `pg_stat_activity`'de hangi worker'ın hangi kanalı tuttuğu görülür.
+- **Worker süresince tutulur.** Lock, dispatcher yaşadığı sürece tutulur. Graceful shutdown sırasında açıkça bırakılır: önce yeni claim ve yeni istek başlatma durdurulur; pre-send'i commit edilmiş ama HTTP'si başlamamış satırların rezervasyonu geri alınır (`Reservation.Undo`, §7.3); başlamış istekler (`SEND_TIMEOUT` ile sınırlı) tamamlanır ve sonuçları yazılır; lease'i alınmış ama denenmemiş satırlar yalnızca **kendi `lease_token`'ları ile** `pending`'e iade edilir (başka worker'ın lease'ine dokunulmaz); en son `pg_advisory_unlock` çağrılır ve bağlantı kapatılır. Lock kaybında da aynı sıra uygulanır (unlock hariç).
+- **Heartbeat.** Lock bağlantısında her `LOCK_HEARTBEAT_INTERVAL` aralığında (`LOCK_HEARTBEAT_TIMEOUT` ile) `pg_locks`'ta bu oturumun (`pid = pg_backend_pid()`) kanal lock'ını hâlâ tuttuğu sorgulanır. Sorgu başarısız olur ya da lock görünmezse dispatcher **lock'ın kaybedildiğini varsayar**: pacer hemen durur, yeni istek başlatılmaz ve yeniden lock alma döngüsüne girilir. Heartbeat ile dispatch döngüsü aynı pgx bağlantısını paylaştığı için tek yuvalı bir semafor bağlantıyı sıraya sokar (pgx bağlantısı eşzamanlı kullanıma uygun değildir). Heartbeat bağlantıyı en fazla `LOCK_HEARTBEAT_TIMEOUT` kadar bekler; bağlantı bir transaction tarafından tutuluyorsa bu tur atlanır ve kayıp sayılmaz: o transaction ya commit eder (lock'ın tutulduğunu kanıtlar) ya da hata verip oturumu kapatır (dispatch döngüsü bunu lock kaybı olarak bildirir). Claim veya pre-send hatasından sonra oturum kapanmışsa (pgx ağ hatası, sunucu tarafı sonlandırma veya iptal edilen sorgudan sonra bağlantıyı kapatır) bu da anında lock kaybı sayılır; yani aktif bir dispatcher kaybı heartbeat'i beklemeden, bir sonraki transaction'ında öğrenir.
 - **Çökme.** Süreç ölürse TCP bağlantısı kapanır, PostgreSQL oturumu sonlandırır ve lock otomatik serbest kalır. Yedek worker birkaç saniyelik deneme döngüsüyle lock'ı alır. Bağlantının FIN olmadan koptuğu durumlar (ağ bölünmesi, donmuş host) için sunucuda TCP keepalive ayarlanır (`tcp_keepalives_idle=10`, `interval=5`, `count=3`, yaklaşık 25 saniyede tespit).
-- **Çift dispatcher önleme.** Bölünmüş eski worker, heartbeat'i en geç yaklaşık 3 saniyede (2s + 1s) başarısız olduğu için gönderimi durdurur. PostgreSQL ise oturumu ancak yaklaşık 25 saniyede düşürür. Yeni sahip ancak bundan sonra lock alabildiği için iki dispatcher aynı anda gönderim yapmaz. Bu, zamana dayalı bir fencing'dir. Ayrıca her satır `lease_token` ile korunur (§7.4).
-- Kilidi alamayan worker o kanal için 2 saniyede bir yeniden dener. `/api/v1/health/delivery` her kanal için lock sahibini (`worker_id`) gösterir.
+- **Lock oturumu fence'i (B1).** Session-level advisory lock yalnızca oturum bittiğinde (ya da açık `pg_advisory_unlock` ile) serbest kalır. Claim ve pre-send lock oturumunda çalıştığı için **bu oturumda commit eden her pre-send, lock tutulurken commit etmiştir**. Oturum sunucu tarafında sonlandırıldığında yarıdaki transaction abort olur ve sonraki her transaction hata verir. Sonuç: başka bir worker lock'ı aldıktan sonra eski sahip **hiçbir yeni pre-send commit edemez**, heartbeat'i ne kadar geç kalırsa kalsın. Testler: `TestSession_OldOwnerCannotClaimOrPreSendAfterLosingTheLock`, sahiplik kontrolü ile commit arasında lock kaybını üreten `TestSession_LockLostBetweenOwnershipCheckAndCommit` ve heartbeat'i kapalı, grace'i sıfır bir eski sahibin bir sonraki transaction'ında durduğunu gösteren `TestDispatch_LockSessionFenceStopsTheOldOwnerWithoutGraceOrHeartbeat`.
+- **Rezervasyon süresi (`ReservationTTL`).** Eski sahip, lock'ı kaybetmeden **önce** rezerve ettiği (pre-send'i commit edilmiş) istekleri hâlâ başlatabilir. Bunları sınırlamak için her rezervasyonun bir son kullanma anı vardır: pre-send'den hemen önce alınan saat + `ReservationTTL` (2 × `StartWindow` = 2,1 s; en uzun pacer beklemesi bir aralık ≤ 1,05 s, artı başlatma kapısının bir penceresi). Pacer'ı ve kapıyı bu süre içinde geçemeyen rezervasyon gönderilmez, geri alınır (§7.3). Sonuç: **eski sahibin her istek başlatması, kendi son pre-send commit'inden en fazla `ReservationTTL` sonra olur.** Bu, eski sahibin heartbeat ayarına, hızına ve eşzamanlılık ayarına bağlı değildir; `ReservationTTL` her worker'da aynı olan bir kod sabitidir.
+- **Devir beklemesi (handover grace).** Yeni sahip lock'ı aldıktan sonra ilk claim'inden önce **`HandoverGrace = max(LOCK_HEARTBEAT_INTERVAL + LOCK_HEARTBEAT_TIMEOUT, ReservationTTL) + 1s`** (varsayılan `max(3s, 2,1s) + 1s = 4s`) bekler. Lock'ın serbest kaldığı an R ise eski sahibin son pre-send commit'i R'den öncedir (fence), son başlatması da `< R + ReservationTTL`'dir; yeni sahibin ilk başlatması `≥ R + HandoverGrace ≥ R + ReservationTTL + 1s`'dir. Heartbeat terimi garanti için gerekli değildir, grace'in önceki değerinin altına düşmemesi için tutuldu.
+- **Farklı heartbeat ayarlarıyla devir:** Önceki tasarımda yeni sahibin grace'i eski sahibin heartbeat süresine bağlıydı; rolling deploy'da eski worker daha uzun bir `LOCK_HEARTBEAT_INTERVAL` kullanırsa garanti bozulabilirdi. Fence + `ReservationTTL` ile bu bağımlılık kalktı: canlı bir eski sahip, heartbeat'i hiç çalışmasa bile (`HeartbeatInterval = 1 saat` ile test edildi) en fazla `ReservationTTL` içinde durur. Kalan dağıtım varsayımı yalnızca şudur: **iki worker aynı `ReservationTTL`/`StartWindow` kod sabitleriyle çalışır** (bu sabitleri değiştiren bir sürüm, rolling deploy sırasında eski ve yeni sürümün aynı anda lock yarışmasına girmemesini gerektirir).
+- **Garanti edilen ile beklenen ayrımı.**
+  - *Garanti:* Lock'ı kaybetmiş bir oturumda pre-send commit edilemez; aynı mesaj iki kez kabul edilmez (`lease_token` §7.4–7.5 ve provider idempotency §7.8); eski sahip yeni sahibin satırlarının üzerine yazamaz.
+  - *Monotonik saat ve süreç akışı varsayımıyla garanti:* Eski sahibin başlatmaları yeni sahibinkilerden önce biter. Varsayım: rezervasyon son kullanma kontrolü (`launch` içinde kapıdan hemen sonra) ile `http.Client.Do` arasında süreç donmaz; monotonik saat ilerler. Süreç tam bu mikro aralıkta donarsa ya da monotonik saati duran bir VM duraklaması/host uykusu olursa, uyanınca en fazla o anda kontrolü geçmiş istekler (pratikte 0–1, en fazla `DISPATCH_CONCURRENCY`) yeni sahiple aynı anda başlayabilir; yine de çift kabul olmaz.
+  - *Yalnızca beklenen:* Provider'a varış sırası; ağda bekleyen bir isteğin (yeniden iletim) geç varması.
+- Kilidi alamayan worker o kanal için 2 saniyede bir yeniden dener. `/api/v1/health/delivery` her kanal için lock sahibini (`worker_id`) gösterir (Faz 6).
 
-### 7.2 Lock sahibi süreçte rate limiter: pacer modeli
+### 7.2 Lock sahibi süreçte rate limiter: pacer ve başlatma kapısı
 
 ```
-           ┌──────────── dispatcher (kanal başına, sadece lock sahibi) ───────────┐
-claim ───▶ │ buffer (≤ CLAIM_BATCH) ──▶ pacer ──▶ semaphore(32) ──▶ sender gor. │ ──▶ provider
-           │                            │ limiter.Wait()  (100/s, burst 1)       │
-           └────────────────────────────┴─────────────────────────────────────────┘
+           ┌──────────────────── dispatcher (kanal başına, yalnızca lock sahibi) ─────────────────────┐
+claim ───▶ │ buffer ─▶ semaphore(32) ─▶ pre-send tx ─▶ pacer.Wait ─▶ sender gor.: prepare ─▶ gate.Wait ─▶ Start ─▶ Do │ ──▶ provider
+  (lock oturumu)                    (lock oturumu)  (~95,2/s, burst 1)                  (≤100 / 1,05 s)            │
+           └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Limiter **lock alındığında oluşturulur** (`rate.NewLimiter(rate.Every(10ms), 1)`) ve lock kaybedildiğinde atılır. Yalnızca lock sahibi süreçte vardır, dolayısıyla kanal başına global tek limiter olur.
-- **Tek pacer goroutine'i** sırayla şunları yapar:
-  1. Semaforda yer açılmasını bekler (uçuştaki istek < 32).
-  2. `limiter.Wait(ctx)` ile token alır.
-  3. Buffer'dan sıradaki satırı alıp bir sender goroutine'ine verir.
-
-  Sender'lar `limiter.Wait` çağırmaz. Böylece başlatma sırası tektir ve burst 1 sayesinde ardışık iki gönderim arasında en az 10 ms bulunur. Semafor doluyken pacer bekler, token biriktirmez (bucket kapasitesi 1).
-- Token, **provider'a giden her istek** için harcanır: ilk deneme, retry ve replay. Pre-send kontrolünde `skipped` veya `cancelled` olan satırın token'ı da harcanmış olur. Bu kapasiteden küçük bir kayıp, ama limiti asla aşmaz ve consent kontrolünü HTTP'ye en yakın noktada tutar (bkz. 7.4).
-- **429 uyarlaması:** Sender bir 429 aldığında pacer'a bildirir. Limit `SetLimit` ile yarıya iner (taban 10/s), her 5 saniyede +10/s ile en fazla 100'e geri çıkar. Hiçbir koşulda 100'ü aşmaz.
-- **Lock kaybı:** pacer context'i iptal edilir. Buffer'da kalan satırlar lease süresi dolana kadar `leased` kalır. Henüz deneme yapılmadıkları için bu satırlar bütçe tüketmeden tekrar claim edilir (§7.3).
+- **İki katman, iki görev.** Kanal başına bir pacer ve bir başlatma kapısı (`ratelimit.Gate`) vardır; ikisi de dispatcher yaşadığı sürece (lock dönemleri boyunca) yaşar, saatleri enjekte edilir ve SMS ile e-postanınkiler ayrıdır.
+  - *Pacer* (GCRA benzeri, burst 1, kendi kodumuz) istekleri düzgün aralıklarla salar ve 429'a uyum sağlar. Hızı `RATE_LIMIT_PER_CHANNEL / 1,05 s`'dir (100 için ~95,2/s).
+  - *Başlatma kapısı* kayan pencere kaydıdır: son N kabulün zamanını tutar ve **kaydettiği zaman damgalarında herhangi bir `StartWindow = 1s + 50ms` penceresinde en fazla N = `RATE_LIMIT_PER_CHANNEL` kabul** verir. Pencere 1 saniyeden uzun olduğu için bu, her kayan 1 saniyelik pencerede ≤ N demektir. Goroutine'ler nasıl zamanlanırsa zamanlansın (örneğin bir duraklamadan sonra kapıda birikip aynı anda uyansalar da) sınır kesindir; sahte saatle test edildi (`TestGate_*`).
+- **Sıra.** Dispatch goroutine'i: semafor → pre-send (§7.4; `skipped`/`cancelled`/`failed` olan satır pacer ve kapı harcamaz) → pacer token'ı → sender goroutine'i. Sender: isteği hazırlar (JSON marshal, `http.NewRequest`, header'lar) → kapıda bekler → `Reservation.Start()` → `http.Client.Do`. Kapıdan sonra yalnızca `Start` (bir atomik CAS) ve isteğin kendisi gelir. Kapı beklemesi sırasında shutdown, lock kaybı ya da rezervasyon süresinin dolması olursa istek başlatılmaz ve rezervasyon geri alınır (§7.3).
+- **Payın seçimi (50 ms).** Provider kendi 1 saniyelik kayan penceresinde varışları sayar. Varış = kapı zamanı + d (kapı→`Do`→bağlantı→yazma→ağ→handler gecikmesi). Herhangi bir 1 saniyelik provider penceresine düşen varışlar, kapı zamanlarında `1s + (d'nin en büyük − en küçük farkı)` uzunluğunda bir pencereye sığar. Kapı 1,05 s'de en fazla N verdiği için **gecikme farkı 50 ms'nin altında kaldıkça provider bir saniyede N'den fazlasını görmez.** 50 ms; normal goroutine zamanlaması ve Go GC duraklamaları (mikrosaniye–birkaç ms), loopback/Docker bridge ağ gecikmesi (< 1 ms) ve bağlantı havuzundan bağlantı alma için bir mertebeden fazla pay bırakır. Bedeli throughput'tur: N=100'de en fazla ~95,2/s (%4,8). Daha küçük pay (örneğin 10 ms ≈ 99/s) normal koşulları zar zor karşılar.
+- **Bu, provider tarafında mutlak bir garanti değildir.** Kapı ile isteğin provider'a varışı arasındaki gecikme 50 ms'den fazla oynarsa provider bir saniyede N+1 görebilir ve 429 dönebilir. Örnekler: TCP yeniden iletimi (≥ 200 ms), yeni bağlantıda SYN kaybı, CPU kotası olan container'da CFS throttling (100 ms periyot), host/VM duraklaması, kapıdan hemen sonra süreç preemption'ı. Bu durumda 429, pacer'ı yavaşlatır ve istek `Retry-After` ile tekrar denenir; çift gönderim olmaz.
+- **Ölçüm (gerçek Postgres ve mock provider, `-race`):** 100/s ayarında, provider limiti tam 100 iken 300 istekte provider hiç 429 dönmedi (`window_throttled=0`), istemci tarafında `Do` girişinde herhangi bir 1 saniyede en fazla 90–91 başlangıç görüldü (`TestDispatch_FullRateAgainstAnExactProviderLimitIsNotThrottled`). 20/s'de en fazla 19, iki kanal birlikte çalışırken her kanal kendi sınırında kaldı ve SMS'teki 429 fırtınası e-postayı yavaşlatmadı (`TestDispatch_TwoChannelsAtOnceKeepSeparateLimits`). Bunlar ölçümdür, kanıt değil.
+- Kapı her kabulü, **provider'a giden her istek** için (ilk deneme, retry, replay) kaydeder.
+- **429 uyarlaması:** Sender bir 429 aldığında pacer'a bildirir. Hız yarıya iner (taban `min(10, azami)`/s); son değişiklikten itibaren her 5 saniyede +10/s ile azami hıza geri çıkar. Hız değişince sonraki başlatma **son başlatmadan** yeniden hesaplanır: 429 sonrası birikmiş iş burst olarak salınmaz. Kapının sınırı 429'dan etkilenmez; zaten pacer'dan yüksektir.
+- **Lock kaybı:** dispatch context'i iptal edilir. Pacer'da veya kapıda bekleyen rezervasyonlar geri alınır, buffer'daki denenmemiş satırlar kendi `lease_token`'larıyla **hemen** iade edilir, başarısız bir pre-send'in satırı da hemen bırakılır (lease süresi beklenmez; `TestDispatch_AfterLockLossUnstartedRowsReturnWithoutWaitingForTheLease`). Başlamış istekler tamamlanır ve sonuçları `lease_token` korumalı yazılır (§7.5).
+- **Throughput tavanı:** Claim ve pre-send tek lock oturumunda sırayla çalışır (önceki tasarımda da pre-send'ler tek goroutine'de sıralıydı). Kanal hızı en fazla `1 / pre-send süresi` olabilir; 100/s için pre-send'in 10 ms'nin altında kalması gerekir. Testte `-race` altında bile ~91/s ölçüldü.
+- **Gizli tekrar yok:** Go `net/http`, `Idempotency-Key` başlığı taşıyan bir isteği, yeniden kullanılan bağlantı yanıt vermeden ölürse kendiliğinden yeniden gönderebilir. Bu, pacer'ı ve `attempt_count`'u atlardı; istemci `req.GetBody = nil` ile bunu kapatır (testli).
 - **Claim ritmi:** Buffer yarıya düştüğünde yeni claim yapılır. `CLAIM_BATCH=50` satır 100/s hızla yaklaşık 0,5 saniyede tükenir, `LEASE_DURATION=30s` bunun çok üstündedir.
+- **Sabit aralıklar** (config değil, kodda sabit; testlerde `dispatch.Timings` ile enjekte edilir): boş kuyrukta claim yoklaması 500 ms, lock yeniden deneme 2s, devir payı (`HandoverMargin`) 1s, DB işlemi zaman aşımı 10s, deadline sweeper 10s, kampanya tamamlayıcı 5s. Pacer sabitleri: taban 10/s, toparlanma adımı +10/s, toparlanma aralığı 5s. Kapı: `StartMargin` 50 ms, `StartWindow` 1,05 s. `ReservationTTL` 2,1 s.
+- **Kampanya tamamlayıcı** (worker, 5 saniyede bir): `sending` kampanyanın non-terminal satırı kalmadıysa kampanya `completed` olur; iptal edilmiş kampanyada lease'i dolmuş `in_flight` satırlar `cancelled_outcome_unknown` ile kapatılır (§7.6).
 
 ### 7.3 Delivery durumları ve claim
 
@@ -420,6 +431,8 @@ Terminal durumlar: `sent`, `failed`, `skipped`, `cancelled`.
 | Satır `leased` iken lease doldu (pre-send hiç çalışmadı) | Artmaz | Deneme başlatılmadı. Satır bütçe tüketmeden tekrar claim edilir |
 | Pre-send commit oldu, istek provider'a ulaştı | Artar | Normal deneme |
 | Pre-send commit oldu, worker HTTP'den **önce** çöktü | **Artar** | İstek hiç gitmediği halde sayaç tüketilir. Worker bunu ayırt edemez: çökme commit'ten sonra ve HTTP'den önce de olabilir, istek gittikten sonra da. Satır `in_flight` + süresi dolmuş lease olarak bulunur ve belirsiz deneme sayılır (`error_count++`) |
+| Pre-send commit oldu, HTTP başlamadan shutdown, lock kaybı ya da rezervasyon süresi doldu (süreç yaşıyor) | **Geri alınır** | Pre-send tek kullanımlık bir `Reservation` döner. İstek yalnızca `Start()` başarılı olursa gönderilir, geri alma yalnızca `Undo()` başarılı olursa yapılır; ikisi aynı atomik durum üzerinde CAS yapar, ilk gelen kazanır (yarış testi: `TestReservation_ConcurrentStartAndUndoSettleExactlyOnce`). `Undo` tek transaction'da, `lease_token` ve `status='in_flight'` ve `attempt_count` koşuluyla: açık deneme kaydını siler (**tam olarak bir satır** silinmezse rollback), `attempt_count`'u bir azaltır ve satırı `pending` (önceden denenmişse `retry_scheduled`) yapar. **Kampanya bu arada iptal edildiyse** satır `cancelled / campaign_cancelled` olur, `pending`'e dönmez (iptal edilmiş kampanya bir daha claim edilmez; aksi halde satır 30 dakika sonra yanlış nedenle `retry_deadline_exceeded` olurdu). DB hatasında rezervasyon yine kapanmış sayılır, başlatılamaz; satır lease dolunca belirsiz deneme olarak geri gelir (yukarıdaki satır) |
+| Pre-send hata döndü (commit olup olmadığı belirsiz) | Commit olduysa geri alınır | `ReleaseAfterFailedPreSend` havuz üzerinden, `lease_token` ile: satır hâlâ `leased` ise hemen `pending`'e döner; `in_flight` olduysa (commit olmuş ama yanıt kaybolmuş) deneme yukarıdaki gibi geri alınır. İstek başlamamıştır, çünkü rezervasyon hiç verilmedi. Lease'in 30 saniye dolması beklenmez |
 | Pre-send commit oldu, bağlantı kurulamadı (connection refused, DNS) | Artar | Başlatılmış deneme; `error_count++` |
 | Pre-send'de `skipped`, `cancelled` veya `failed` kararı | Artmaz | Gönderim başlatılmadı |
 
@@ -453,7 +466,7 @@ RETURNING d.*, picked.was_in_flight;
 
 ### 7.4 Gönderim öncesi (pre-send) transaction'ı
 
-Pacer token verdikten **sonra**, HTTP isteğinden hemen **önce** sender şu transaction'ı çalıştırır:
+Dispatch goroutine'i semaforda yer aldıktan sonra, pacer token'ından **önce** şu transaction'ı **lock oturumunda** çalıştırır (§7.1 fence; Faz 4'te sıra değişti, bkz. aşağıdaki "Kalan pencere"):
 
 ```sql
 BEGIN;
@@ -475,11 +488,12 @@ FOR UPDATE OF d;
 | `attempt_count >= MAX_ATTEMPTS_TOTAL` | `status='failed', final_reason='attempts_exhausted'` | Hayır |
 | `error_count >= MAX_ERROR_ATTEMPTS` | `status='failed', final_reason='retries_exhausted'` | Hayır |
 | `now() > deadline_at` | `status='failed', final_reason='retry_deadline_exceeded'` | Hayır |
+| Diğer, ama dispatcher bu arada lock'ı kaybetti (commit'ten hemen önce kontrol edilir) | `ROLLBACK`, satır iade edilir | Hayır |
 | Diğer | `status='in_flight', attempt_count+=1, locked_until=now()+lease`, `delivery_attempts` satırı eklenir | **Evet** |
 
 Bütün `UPDATE`'ler `WHERE id=$id AND lease_token=$token` koşuluyla yazılır. `COMMIT` sonrası, yalnızca son satırdaki durumda HTTP isteği yapılır. DB transaction'ı ağ isteği boyunca **açık tutulmaz**.
 
-**Kalan pencere:** Pre-send `COMMIT` ile HTTP isteğinin başlaması arasında yalnızca istek nesnesinin hazırlanması vardır (mikrosaniyeler). Bu aralıkta gelen consent iptali yakalanamaz (bkz. D-09).
+**Kalan pencere:** Pre-send `COMMIT` ile HTTP isteğinin başlaması arasında pacer ve kapı beklemesi vardır. Normalde bu bir pacer aralığıdır (100/s'de ~10,5 ms; 429 sonrası taban 10/s'de 100 ms); üst sınırı `ReservationTTL` (2,1 s), çünkü daha uzun bekleyen rezervasyon gönderilmez, geri alınır. Bu aralıkta gelen consent iptali veya kampanya iptali o istek için yakalanamaz (bkz. D-09, D-18). Bekleme sırasında shutdown veya lock kaybı olursa ise istek başlamaz ve iptal edilmiş kampanyanın satırı `cancelled` olur (`TestDispatch_CancelWhileParkedAtThePacerThenShutdown`). Pre-send token'dan önce yapılır, çünkü böylece kapatılan satırlar token harcamaz ve pacer yalnızca gerçek HTTP başlangıçlarını aralar. Bedeli, önceki tasarımın mikrosaniyelik penceresinin milisaniyelere çıkmasıdır.
 
 ### 7.5 Sonuç transaction'ı
 
@@ -506,7 +520,7 @@ COMMIT;
 |---|---|
 | `pending`, `retry_scheduled` | Anında `cancelled`. Bir daha claim edilmez (claim sorgusu yalnızca `sending` kampanyaları seçer) |
 | `leased` | `cancelled`, `lease_token=NULL`. Sender'ın pre-send tx'i satırı bulamaz ve HTTP isteği yapmaz |
-| `in_flight` (istek yolda) | Dokunulmaz. Provider'ın gerçek sonucu yazılır (`sent` / `failed`). Sonuç retryable ise sonuç tx'i kampanyanın iptal edildiğini görür ve satırı `cancelled` yapar, retry yok |
+| `in_flight` (istek yolda) | Dokunulmaz. Provider'ın gerçek sonucu yazılır (`sent` / `failed`). Sonuç retryable veya 429 ise sonuç tx'i kampanyanın iptal edildiğini görür ve satırı `cancelled` / `campaign_cancelled` yapar. Sonuç **belirsiz** ise (timeout, yanıt öncesi kopma) satır `cancelled` / `cancelled_outcome_unknown` olur: mesaj gitmiş olabilir. Her iki durumda retry yok |
 | `in_flight` + lease doldu (worker öldü) | Claim artık almaz. Tamamlanma görevi bu satırları `cancelled` + `final_reason='cancelled_outcome_unknown'` olarak kapatır ve dashboard'da "belirsiz" olarak ayrıca sayar. İptal edilmiş bir kampanya için tekrar deneme yapılmaz |
 
 ### 7.7 Retry politikası ve sınırlar
@@ -528,8 +542,9 @@ COMMIT;
 
 **Retry kararı** (sonuç transaction'ında, sırayla):
 
-1. Kampanya `cancelled` → `cancelled / campaign_cancelled`.
-2. `permanent` → `failed / rejected`.
+0. `sent` / `replayed` → `sent` (kampanya iptal edilmiş olsa bile; mesaj gitti).
+1. `permanent` → `failed / rejected` (iptal edilmiş olsa bile; gerçek sonuç budur).
+2. Kampanya `cancelled` → belirsiz sonuçta `cancelled / cancelled_outcome_unknown`, aksi halde `cancelled / campaign_cancelled`.
 3. `attempt_count >= 8` → `failed / attempts_exhausted` (son deneme 429 ise `throttle_exhausted`).
 4. `error_count >= 5` → `failed / retries_exhausted`.
 5. `next = now() + delay`. `next > deadline_at` → `failed / retry_deadline_exceeded`.
@@ -736,6 +751,8 @@ Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" 
 | `GET /readyz` | worker | DB erişimi, dispatcher döngüleri çalışıyor (lock sahibi olmak şart değil: yedek worker da hazırdır) |
 | `GET /api/v1/health/delivery` | api | Kanal başına: son 60 saniyedeki başarı, 429 ve timeout oranları, p95, `healthy`/`degraded`/`down`/`unknown`, lock sahibi |
 | `GET /metrics` | api, worker | Prometheus |
+
+**Faz 4 durumu:** Worker yalnızca `/healthz` sunar ve olayları yapılandırılmış `slog` ile loglar (`delivery attempt recorded`, `retry_after_clamped`, `provider throttled`, lock alındı/kaybedildi/bırakıldı). Worker `/readyz`'si, `/metrics` ve `/api/v1/health/delivery` Faz 6'ya ertelendi.
 
 **Temel metrikler:**
 - `scc_llm_calls_total{kind,outcome}`
