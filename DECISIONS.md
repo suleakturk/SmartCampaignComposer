@@ -24,6 +24,7 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 | D-16 | Adres uygunluğu: eksik/geçersiz adres ayrı sayılır, delivery oluşturulmaz | Kabul (v2) |
 | D-17 | `leased` ile `in_flight` ayrımı; deneme pre-send'de sayılır | Kabul (v2) |
 | D-18 | Kampanya iptali: bekleyenler anında iptal, uçuştakiler sonucunu yazar | Kabul (v2) |
+| D-19 | Segment AST biçimi, içerik doğrulama şiddeti, Go/SQL adres eşdeğerliği | Kabul (Faz 2) |
 
 ---
 
@@ -203,6 +204,28 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
   - Belirsiz satırları iptalden sonra aynı key ile tekrar denemek: daha önce gitmemişse iptalden sonra gönderim olur, bu yüzden reddedildi.
 - **Gerekçe:** İptalden sonra **yeni** gönderim başlamaz. Zaten yolda olanların sonucu dürüstçe raporlanır.
 
+## D-19 — Segment AST biçimi, doğrulama şiddeti ve Go/SQL eşdeğerliği
+
+- **Karar:**
+  - Segment tek tip bir düğüm ağacıdır (`and`/`or` grupları, `city`/`language`/olay koşulları). Ayrıntılı şema ARCHITECTURE §8'dedir. Düşük seviyeli sınırlar: derinlik ≤4, koşul ≤12, `within_days` 1–365, bir koşulda ≤20 değer.
+  - Derleyici AST'yi yeniden doğrular ve referans zamanını (`Now`) parametre olarak alır; böylece önizleme ve onay aynı pencereyi kullanır.
+  - İçerik doğrulamada, şablon aşamasında **kesin** ihlal hata, **yalnızca bazı alıcılar için olası** ihlal uyarıdır. Bağlayıcı karar render edilmiş metinde verilir.
+  - SQL tarafı boşluk kırpmayı `btrim(x, contact.TrimCutset)` ile, e-posta deseni de düz yazılmış boşluk karakterleriyle yapar; Go ve SQL aynı adresleri aynı kovaya koyar.
+- **Alternatifler:**
+  - Şablon aşamasında en kötü durumu her zaman hata saymak: UCS-2 en kötü durumu 70 birim olduğundan, Türkçe adı olan alıcılar yüzünden neredeyse her SMS şablonu daha yazılırken reddedilirdi.
+  - Şablon aşamasında hiç uzunluk denetimi yapmamak: pazarlamacı sorunu ancak onayda, bütün kitle render edilince görürdü.
+  - Brief'teki kodu alt dizgi olarak aramak: brief'te `SEPET300` varken `SEPET30` kabul ediliyordu. Tam kod eşleşmesine geçildi.
+  - Harf+rakam içeren her büyük harfli ifadeyi kupon saymak: `100TL`, `50GB`, `A101` gibi sıradan ifadeleri reddediyordu; bu ifadeler artık hata değil, belirsiz olanlar yalnızca uyarı.
+  - `btrim`'i parametresiz bırakmak: sekme veya NBSP ile çevrili adresler Go'da `eligible`, SQL'de `invalid_address` olurdu.
+  - Desende `[[:space:]]` kullanmak: Go'da ASCII, Postgres'te locale'e bağlı (testte U+3000 ile farkı yakalandı).
+- **Gerekçe:** Önizlemede gösterilen sayı ile onayda oluşan delivery sayısının aynı kuraldan çıkması, ve kullanıcıya gereksiz yere engel çıkarmadan erken uyarı vermesi.
+- **Sonuçlar:**
+  - Uyarılar onayı engellemez; onayda yine de bir alıcının metni sınırı aşarsa onay `RECIPIENT_LIMIT_EXCEEDED` ile geri alınır (§6 adım 4). Bu sert davranışın yumuşatılması (ör. uzun alıcıyı atlamak) açık soru olarak aşağıdadır.
+  - Şablon aşamasındaki uzunluk tahmini değişken değerlerini karakter başına 1 birim sayar; extension karakteri içeren değerler yalnızca render sonrası kesin kontrolde yakalanır. Bu yüzden Faz 6'da onay transaction'ı, transaction içinde seçtiği gerçek alıcılar üzerinde kesin kontrolü **zorunlu** olarak çalıştırır. Faz 2'deki seed testi (`TestRecipientsRenderValidate_OnSeedData`) bunun yerine geçmez.
+  - Tipografik noktalama (`’ “ ” – — …`, NBSP) metni sessizce UCS-2'ye çevirdiği için ayrı bir uyarıyla ve karakter adıyla bildirilir.
+  - URL ve kupon denetimi bir uydurma-önleme emniyetidir: şemalı ve `www` bağlantılar her zaman, şemasız alan adları yalnızca listedeki uzantılarla yakalanır; e-posta adresleri bağlantı sayılmaz; brief'teki yalnız-alan-adı bağlantısı o alan adının her yoluna, yol içeren bağlantı yalnızca o yola (sorgu ve fragment serbest) izin verir. Açık kupon ifadeleri (kapalı işaret kelimesi listesi + tam kod eşleşmesi) hata, belirsiz harf+rakam ifadeleri uyarıdır. Sınırlar ARCHITECTURE §8'de listelidir.
+  - Sıfır genişlikli karakterler (`U+200B`, `U+2060`, `U+FEFF`) boşluk sayılmaz; bu bilinçli ve testle sabittir, kapsam genişletilmedi.
+
 ---
 
 ## Açık sorular / sonraya bırakılanlar
@@ -212,3 +235,4 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 - Büyük kitlelerde onayın arka plan job'ına taşınması (`approving` durumu).
 - Sessiz saatler, İYS gibi mevzuat kontrolleri.
 - Idempotency desteği olmayan provider'lar için at-most-once modu.
+- Onayda sınırı aşan tek bir alıcı yüzünden bütün kampanyanın reddedilmesi (D-19): alıcıyı atlayıp ayrıca raporlamak daha esnek olabilir, bu bir ürün kararı.

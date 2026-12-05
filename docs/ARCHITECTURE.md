@@ -158,6 +158,12 @@ Segmente uyan her kullanıcı, **her kanal için** aşağıdaki kovalardan tam o
 
 Kovaların toplamı segmente uyan kişi sayısına eşittir. Bu sınıflandırma tek bir yerde tanımlıdır (`internal/audience`). Aynı SQL ifadesi hem önizlemede (`COUNT ... FILTER`) hem onayda (delivery oluşturma) kullanılır, böylece iki sayı aynı kurala göre hesaplanır. Regex'ler Go'da sabit olarak tutulur ve SQL'e parametre olarak geçer. Onayda **yalnızca `eligible`** kullanıcılar için delivery oluşturulur.
 
+**Trim ve desen eşdeğerliği (Faz 2):** Go `strings.TrimSpace` bütün Unicode boşluklarını siler, SQL `btrim(x)` yalnızca boşluk karakterini. İkisini eşitlemek için SQL `btrim(x, contact.TrimCutset)` kullanır; `TrimCutset`, `unicode.IsSpace` kümesinin birebir kopyasıdır ve her Unicode kod noktası üzerinde test edilir. E-posta deseni de `[[:space:]]` yerine aynı karakterleri düz yazar, çünkü `[[:space:]]` Go'da yalnızca ASCII, Postgres'te locale'e bağlıdır (U+3000 içeren bir adres iki tarafta farklı sınıflanıyordu). `internal/audience` entegrasyon testleri bu eşdeğerliği her boşluk karakteri için doğrular.
+
+**Sıfır genişlikli karakterler (teknik not):** `U+200B`, `U+2060` ve `U+FEFF` Unicode'da boşluk değildir (`unicode.IsSpace` false). Bu yüzden ne `TrimCutset` onları kırpar ne de desen onları boşluk sayar: içlerinde ya da sonlarında bu karakter olan e-posta adresi iki motorda da *geçerli*, telefon numarası iki motorda da *geçersiz* sınıflanır. Bu bilinçli ve testle sabitlenmiş davranıştır (`TestAddressWhitespaceParity`, `TestEmail`); "görünmez karakter içeren adresi geçersiz say" kapsamı genişletmesi yapılmadı.
+
+**Tek tanım:** Kova kuralı `internal/audience` içinde yalnızca bir SQL ifadesi olarak yazılır. `Preview` (sayılar) ve `Recipients` (onay snapshot'ının alıcı listesi) bu ifadeyi paylaşır. `audience.Classify` aynı kuralın Go karşılığıdır ve yalnızca testlerde SQL'in doğruluğunu çapraz kontrol etmek için kullanılır.
+
 ### 4.3 Kampanya
 
 ```sql
@@ -608,9 +614,40 @@ type Provider interface {
 - **İçerik kuralları:**
   - Değişken whitelist'i: `first_name`, `last_name`, `city`.
   - Şablon sözdizimi geçerli olmalı.
-  - Brief'te olmayan URL veya kupon kodu bulunmamalı.
+  - Brief'te olmayan URL veya kupon kodu bulunmamalı (kurallar aşağıda, "URL ve kupon denetimi").
   - SMS en kötü durum tahmini sınır içinde olmalı.
   - E-posta konusu ≤80.
+- **Segment AST biçimi (Faz 2'de kesinleşti):**
+
+  ```json
+  {"op":"and","children":[
+    {"field":"city","op":"in","values":["istanbul"]},
+    {"field":"cart_add","op":"performed","within_days":30},
+    {"field":"purchase","op":"not_performed","within_days":30}]}
+  ```
+
+  | Öğe | Kural |
+  |---|---|
+  | Grup | `op` = `and` \| `or`, en az bir `children`; başka alan taşımaz |
+  | `city`, `language` | `op` = `eq` (tam 1 değer) \| `in` \| `not_in`, `values` 1–20 adet. Şehir `cities.code` olmalı (`istanbul`, görünen ad değil). Dil iki küçük harf (`tr`) |
+  | `cart_add`, `purchase`, `page_view` | `op` = `performed` \| `not_performed`, `within_days` 1–365; `values` yok |
+  | Sınırlar | Derinlik ≤4 (kökten koşula kadar düğüm sayısı, ikisi de dahil), toplam koşul ≤12 |
+  | Strict ayrıştırma | Bilinmeyen anahtar ve JSON sonrası fazlalık hata verir |
+  | Hatalar | Her sorun `{path, code, message}` olarak, hepsi birden döner (onarım turu için) |
+
+  Derleyici (`segment.Compile`) yapıyı kendisi yeniden doğrular ve geçersiz AST'yi derlemez. SQL metni yalnızca sabit parçalardan ve `$n` yer tutucularından oluşur; şehir/dil değerleri, olay türü, gün sayısı ve referans zamanı (`Now`) parametredir. Pencere `occurred_at BETWEEN now - n gün AND now` biçimindedir; `Now` dışarıdan verilir, böylece önizleme ve onay aynı anı kullanır. `Proposal` (`segment` + `unsupported_criteria[]`) LLM yanıtının biçimidir.
+- **İçerik doğrulama şiddeti (Faz 2'de kesinleşti):** Şablon aşamasında kesin olarak sınırı aşan metin **hata**, yalnızca bazı alıcılar için aşabilecek metin **uyarı**dır. SMS: sabit metin UCS-2 gerektiriyorsa en uzun değerlerle 70'i aşmak hata; sabit metin GSM-7 ise 160'ı aşmak hata, ama en uzun değerlerin UCS-2'ye çevirdiği durumda 70'i aşmak uyarı (yalnızca adı/şehri ş, ğ, ı gibi karakter içeren alıcıları etkiler). E-posta konusu aynı mantıkla. Kesin ve bağlayıcı karar render edilmiş metin üzerinde (`ValidateRenderedSMS`, `ValidateRenderedEmail`) önizleme ve onayda verilir (§6 adım 4). Tipografik noktalama (`’ “ ” – — …` ve NBSP) tek başına metni UCS-2'ye çevirip limiti 160'tan 70'e düşürüyorsa ayrı bir **uyarı** (`sms_typographic_forces_ucs2`) çıkar; uyarı her karakteri kod noktasıyla ve önerilen düz karşılığıyla adlandırır. Metin başka bir nedenle (ş, ğ, emoji) zaten UCS-2 ise uyarı verilmez.
+
+  **Tahminin bilinen sınırı:** Şablon aşamasındaki tahmin değişken değerlerini karakter başına 1 birim sayar, çünkü müşterilerin hangi karakterleri taşıdığını bilemez. GSM-7 extension karakteri (`[`, `{`, `€` …) içeren bir değer tahminde görünmez ve ancak render sonrası kesin kontrolle yakalanır (`TestExtensionCharacters`).
+
+  **Faz 6 için zorunlu:** `ValidateSMS` / `ValidateEmail` erken uyarıdır, onay kontrolü değildir. Onay transaction'ı (§6 adım 4), o transaction içinde seçtiği **gerçek alıcılar** üzerinde `Render` + `ValidateRenderedSMS` / `ValidateRenderedEmail` çalıştırmak zorundadır. Faz 2'deki `TestRecipientsRenderValidate_OnSeedData` yalnızca bu üçlünün gerçekçi bir kitlede tasarlandığı gibi davrandığını gösterir; transaction, versiyon kontrolü, rollback ve delivery yazımı içermez ve Faz 6 onay akışının yerine geçmez.
+- **URL ve kupon denetimi (Faz 2'de netleşti, `internal/content/brief.go`):** Değişkenler taranmaz, yalnızca şablonun sabit metni taranır. Bu bir uydurma-önleme emniyetidir, güvenlik sınırı değildir.
+  - *Bağlantılar.* (1) `http://`, `https://` veya `www.` ile başlayanlar, alan adı ne ile biterse bitsin her zaman yakalanır. (2) E-posta adresleri bağlantı sayılmaz ve taramadan çıkarılır (hangi e-posta adresinin yazılabileceği denetlenmez). (3) Şemasız ve `www`'suz alan adları yalnızca `com net org io co tr app info biz shop store link ly me xyz online site dev ai edu gov` ile bitiyorsa yakalanır. Bu liste dışında kalanlar (`evil.ru`), gizlenmiş olanlar (`evil[.]com`, `evil . com`) ve değişkenle kurulanlar (`{{city}}.com`) **yakalanmaz**. Brief'te olmayan bağlantı **hata**dır (`url_not_in_brief`).
+  - *Brief bağlantısının izin verdikleri.* Karşılaştırma büyük/küçük harfi, şemayı, baştaki `www.`'yu, sondaki `/` ve noktalamayı yok sayar. Yalnızca alan adı veren brief bağlantısı (`magaza.example.org`) o alan adının **her yoluna** izin verir (alt alan adlarına ve başka alan adlarına vermez). Yol içeren brief bağlantısı (`shop.example.com/sepet`) **yalnızca o yola** izin verir; sorgu dizesi ve fragment (`?utm_…`, `#odeme`) serbesttir, daha derin (`/sepet/baska`) veya başka yol değildir. `https://shop.example.com@evil.net` ve `shop.example.com.evil.net` reddedilir.
+  - *Kupon kodları.* Bir işaret kelimesinden hemen sonra yazılan kod **açık koddur** ve brief'te **tam kod olarak** (alt dizgi değil; `SEPET30` ≠ `SEPET300`, büyük/küçük harf önemsiz) geçmiyorsa **hata**dır (`coupon_not_in_brief`). İşaret kelimeleri kapalı bir listedir: `kupon kuponu kuponunuz kod kodu kodun kodunuz code coupon promokod promokodu`; ardından isteğe bağlı `kodu/kodun/kodunuz/code`, sonra `:`, `=` veya boşluk gelir. Kod 3–20 karakter, büyük harf/rakam/`-`, küçük harf içermez.
+  - *Belirsiz ifadeler.* İşaret kelimesi olmadan en az 4 harf ve 2 rakam içeren büyük harfli ifade (`SEPET30`) brief'te yoksa yalnızca **uyarı**dır (`possible_coupon_not_in_brief`). `100TL`, `50GB`, `12MP`, `A101`, `B2B`, `5G`, `SMS160`, `TR12345678`, `iPhone15`, büyük harfle yazılmış cümleler (`SEPETİN SENİ BEKLİYOR`) hiç işaretlenmez.
+  - *Bilinen sınırlar.* Küçük harfli kod (`Kod: sepet30`), boşlukla bölünmüş kod (`SEPET 30`, yalnızca ilk kelime okunur), listede olmayan işaret kelimesi ve 20 karakterden uzun kod yakalanmaz (`TestCoupons`, `TestURLs` içindeki "limit:" satırları bunları kayıt altına alır).
+  - *Akıştaki etkisi.* Hata kodları Faz 5'te onarım turuna girdi olur, Faz 6'da onay adım 2 yeniden doğrular ve `422 VALIDATION_FAILED` döner. Kullanıcı, brief'te olmayan bir bağlantı veya kodu içeriğe elle eklemek isterse engellenir; bunun için ayrı bir "izin ver" mekanizması yoktur.
 - **Streaming:** `input_json_delta` olayları SSE ile aktarılır. Nihai doğrulama stream bittikten sonra yapılır. Onarım gerekirse UI'a `repair` olayı gönderilir.
 
 ## 9. SMS encoding ve birim hesabı
@@ -618,6 +655,9 @@ type Provider interface {
 - **GSM-7:** temel tablodaki karakter 1 birim, extension tablosundaki karakter (`^ { } \ [ ~ ] | €`) 2 birim. Sınır **160**.
 - **UCS-2:** GSM-7 dışında tek bir karakter bile varsa (ş, ğ, ı, İ, küçük ç, emoji…) bütün mesaj UCS-2 olur. Birim = UTF-16 code unit sayısı. Sınır **70**.
 - National shift table kullanılmaz.
+- Extension tablosu: `^ { } \ [ ~ ] | €` ve form feed (GSM 03.38'in tamamı). Temel tabloda büyük `Ç`, `Ü`, `Ö`, `ü`, `ö` vardır; küçük `ç`, `ş`, `ğ`, `ı`, `İ` yoktur.
+- UCS-2'de BMP dışı karakter (emoji) 2 birimdir (UTF-16 surrogate çifti).
+- Değişken değerlerindeki satır sonu ve kontrol karakterleri render sırasında boşluğa çevrilir (SMS'e satır eklenemez, e-posta konusu header'a taşamaz). Değerler tek geçişte eklenir, yeniden ayrıştırılmaz.
 - Hesap, **render edilmiş gerçek içerik** üzerinden yapılır. Şablon aşamasında en kötü durum tahmini, önizleme ve onayda bütün kitle için kesin hesap yapılır. Kesin hesap `deliveries`'e yazılan metindir.
 - UI şunları gösterir: örnek alıcı için `UCS-2 · 64/70`, kitledeki encoding dağılımı, maksimum birim, ihlal sayısı.
 - E-posta konusu: render sonrası rune sayısı ≤80.

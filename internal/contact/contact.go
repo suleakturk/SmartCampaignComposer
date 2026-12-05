@@ -13,10 +13,31 @@ import (
 // digit and 8–15 digits in total.
 const PhonePattern = `^\+[1-9][0-9]{7,14}$`
 
-// EmailPattern is a deliberately simple address check: one @, no spaces,
-// and a dot in the domain. It is compatible with both Go RE2 and
-// PostgreSQL's POSIX regular expressions.
-const EmailPattern = `^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$`
+// TrimCutset lists exactly the characters strings.TrimSpace removes
+// (unicode.IsSpace). SQL queries pass it as the second argument of btrim so
+// Postgres trims addresses the way Go does; plain btrim(x) removes only
+// spaces and would classify a tab- or NBSP-padded address differently.
+const TrimCutset = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+// EmailPattern is a deliberately simple address check: one @, no whitespace,
+// and a dot in the domain. Whitespace is spelled out as the literal
+// characters of TrimCutset instead of [[:space:]], because that class is
+// ASCII-only in Go's RE2 but locale-aware in PostgreSQL, so the two engines
+// disagreed about addresses containing e.g. U+3000 (found by the audience
+// integration tests). With literal characters both engines reject exactly the
+// same addresses.
+//
+// Known limit: zero-width characters (U+200B, U+2060, U+FEFF) are not
+// whitespace in Unicode (unicode.IsSpace is false), so neither TrimCutset nor
+// this pattern treats them as such. An address that contains or ends with one
+// is accepted by both Go and PostgreSQL, and a phone number with one is
+// rejected by both. This is deliberate and pinned by tests; widening the
+// definition of an invalid address is out of scope.
+const EmailPattern = "^[^@" + TrimCutset + "]+@[^@" + TrimCutset + "]+\\.[^@" + TrimCutset + "]+$"
+
+// Trim removes leading and trailing whitespace the same way SQL
+// btrim(x, TrimCutset) does.
+func Trim(v string) string { return strings.TrimSpace(v) }
 
 var (
 	phoneRE = regexp.MustCompile(PhonePattern)
@@ -39,7 +60,7 @@ func Phone(v string) AddressState { return classify(v, phoneRE) }
 func Email(v string) AddressState { return classify(v, emailRE) }
 
 func classify(v string, re *regexp.Regexp) AddressState {
-	v = strings.TrimSpace(v)
+	v = Trim(v)
 	switch {
 	case v == "":
 		return AddressMissing

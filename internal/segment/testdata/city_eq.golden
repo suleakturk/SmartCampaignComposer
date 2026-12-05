@@ -1,0 +1,4 @@
+u.city_code = $1::text
+-- args:
+$1 = "ankara"
+-- next param: $2

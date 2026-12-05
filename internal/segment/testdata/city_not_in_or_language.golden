@@ -1,0 +1,5 @@
+(NOT (u.city_code = ANY($1::text[])) OR u.language = $2::text)
+-- args:
+$1 = []string{"ankara", "izmir"}
+$2 = "en"
+-- next param: $3

@@ -4,7 +4,7 @@
 > It **summarises and points to** the authoritative documents; it does not replace them and introduces no new decisions.
 > If anything here disagrees with [`ARCHITECTURE.md`](ARCHITECTURE.md), [`../DECISIONS.md`](../DECISIONS.md) or [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md), those files win.
 >
-> Snapshot taken: 2026-12-05, after commit `912642b`. Phases 0 and 1 are done and committed; Phase 2 has not started.
+> Snapshot taken: 2026-12-05, after commit `912642b`. Phases 0 and 1 are done and committed. Phase 2 was implemented afterwards in the working tree (**not committed yet**, awaiting the user's approval; see §6 "Phase 2"). Sections 7–8 still describe the state before Phase 2.
 
 ---
 
@@ -173,6 +173,14 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
   - With `-v`: 22 top-level integration and unit tests in `internal/store` and `internal/seed`, 63 subtests, 0 failures, 0 skips.
   - The tests caught a real bug: CHECK constraints let NULL values pass. It was fixed with `coalesce(..., false)` and new negative tests.
   - `docker compose up --build --wait`: `migrate` and `seed` exited 0 and every service was healthy. Re-running the seed left the data untouched.
+
+### Phase 2 — pure domain logic (implemented, uncommitted)
+- **`internal/segment`:** JSON AST (`and`/`or` groups; `city`, `language`, `cart_add`, `purchase`, `page_view` conditions), strict `Parse`, `Validate` (reports all issues with JSON paths and stable codes), `ValidateProposal` (`unsupported_criteria`), `Compile` to parameterised SQL over alias `u` (takes `Now` as a parameter, re-validates structure, never accepts an invalid AST), deterministic Turkish `Explain`. Schema: ARCHITECTURE §8.
+- **`internal/content`:** `{{variable}}` parser (whitelist `first_name`, `last_name`, `city`), `Render` (single pass, values never re-parsed, control characters replaced), GSM-7/UCS-2 `Measure`, template validation with error vs warning severity, exact validation of rendered text. SMS typographic-punctuation warning (`’ “ ” – — …`, NBSP; names each character; only when it is the sole reason for UCS-2). `brief.go`: URL check (scheme/`www` links always, bare domains only for a listed set of endings, e-mail addresses are not links, a host-only brief link allows any path on that host, a brief link with a path allows exactly that path plus query/fragment) and coupon check (explicit "kupon/kod/code: X" after a closed marker list must be in the brief as a whole code = error; letter+digit look-alikes = warning; `100TL`, `50GB`, `A101` are ignored). Limits are listed in ARCHITECTURE §8.
+- **`internal/audience`:** the bucket rule as one SQL expression; `Preview` (counts + reachable-any) and `Recipients` (eligible users, trimmed addresses) share it; `Classify` is the Go reference used by tests. `TestRecipientsRenderValidate_OnSeedData` runs Recipients → Render → ValidateRenderedSMS on the seed; it is **not** the Phase 6 approval flow. Phase 6 must run the exact per-recipient check on its own recipients inside the approval transaction.
+- **Known estimate limit:** the template-level SMS estimate counts one unit per character of a variable value, so a value with GSM-7 extension characters is only caught by the exact check on rendered text.
+- **Zero-width characters** (U+200B, U+2060, U+FEFF) are not whitespace: an e-mail containing one is valid in Go and PostgreSQL, a phone number containing one is invalid in both. Deliberate, pinned by tests.
+- **Verified (after the review fixes):** `make check` exit 0 (golangci-lint 0 issues; Go unit + integration with `-race`; web tests 2/2; compose config; image builds). Whole Go module with `-tags integration -race`: 91 top-level tests, 385 subtests, 0 failures, 0 skips. Phase 2 packages: segment 15/67, content 25/211, audience 14/23, contact 3/0 (top-level/sub).
 
 ### Packages without their own tests (reported by `make test-inventory`)
 - `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` contain only wiring. Their behaviour will be tested in phases 3, 4 and 6.
