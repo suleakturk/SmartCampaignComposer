@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-05, from the repository at commit `ae13eba` plus the **uncommitted** Phase 3 working tree.
+Last updated: 2026-12-05, from the repository at commit `a9e806a` (Phase 3), clean working tree before this file was updated.
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `ae13eba` "docs: add project instructions and progress tracking" (on top of the Phase 2 commit `0dfe0d8`) |
-| Working tree | **Phase 3 is not committed** (8 files modified, `internal/mockprovider/` new). The user commits |
-| Remote `origin/main` ref | not re-checked in this session; the remote was **not fetched**, so this is at best the last known remote state |
+| Last commit | `a9e806a` "feat: add mock provider with idempotency, rate limit and chaos (phase 3)", on top of `ae13eba` (docs) |
+| Working tree | Clean at commit `a9e806a`; this file's own hash update is uncommitted |
+| Remote `origin/main` | `git push origin main` succeeded (`ae13eba..a9e806a`) and `git branch -vv` shows `main` level with `origin/main`. GitHub Actions for this push was not looked at |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
 
@@ -23,6 +23,8 @@ Commits so far:
 | `912642b` | Phase 1: schema and seed (32 files) |
 | `4b036c4` | `docs/PROJECT_CONTEXT.md` |
 | `0dfe0d8` | Phase 2: segment, content, audience (28 files) |
+| `ae13eba` | `CLAUDE.md` and `docs/PROGRESS.md` |
+| `a9e806a` | Phase 3: mock provider (19 files: 9 modified, 10 new) |
 
 ## Phase status
 
@@ -31,7 +33,7 @@ Commits so far:
 | 0. Skeleton and toolchain | Done | `cf2888d` |
 | 1. Schema and seed | Done | `912642b` |
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
-| 3. Mock provider | **Implemented and verified locally, awaiting the user's review; not committed** | not committed |
+| 3. Mock provider | Done, reviewed by the user | `a9e806a` |
 | 4. Delivery core | **Next, not started** | |
 | 5. LLM layer | Not started | |
 | 6. Campaign service and API | Not started | |
@@ -58,7 +60,7 @@ Commits so far:
 - `internal/contact` (changed from Phase 1): `TrimCutset`/`Trim`; `EmailPattern` spells out whitespace instead of `[[:space:]]`, because Go and PostgreSQL disagreed about non-ASCII whitespace (found by the Phase 2 integration tests).
 - Design additions recorded in `ARCHITECTURE.md` §4.2, §8, §9 and `DECISIONS.md` D-19.
 
-### Phase 3: mock provider (uncommitted)
+### Phase 3: mock provider
 - `internal/mockprovider`: `payload.go` (strict request parsing, permanent payload rules, canonical JSON and server-side SHA-256), `window.go` (per-channel sliding window, half-open 1 s, release of a slot, per-second admission counts), `chaos.go` (rates as a pure function of seed, key and per-key request number; deterministic rules), `store.go` (insert-or-return in one transaction, lookup, listing, counts), `server.go` (request flow, per-key lock, replay), `admin.go`.
 - `cmd/mockprovider` opens the provider database and registers the handlers; `internal/config` gained the mock provider settings (`PROVIDER_DATABASE_URL`, `PROVIDER_ADMIN`, `PROVIDER_RATE_LIMIT`, `PROVIDER_RETRY_AFTER`, `CHAOS_*`, `LATENCY_*`); `.env.example` and `docker-compose.yml` pass them through.
 - Design changes recorded in `ARCHITECTURE.md` §3, §4.4 item 5, §4.6, §7.8, §10 and `DECISIONS.md` D-12 (hash computed by the provider only, replay answered before rate limit and chaos, permanent payload rejections recorded, key-based chaos determinism). **Deviation from the earlier text:** the worker no longer sends `X-Payload-Hash` (Phase 4 must not).
@@ -66,7 +68,7 @@ Commits so far:
 
 ## Test results
 
-Run on 2026-12-05 against `ae13eba` plus the uncommitted Phase 3 tree:
+Run on 2026-12-05 against the Phase 3 tree later committed as `a9e806a` (no code changed after these runs; only this file and the commit message were written):
 
 | Command | Result |
 |---|---|
@@ -125,4 +127,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope and verification tests are in the Phase 4 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/delivery`, `internal/ratelimit`, `internal/dispatch` and `cmd/worker` (claim and lease, pacer at 100/s with burst 1, pre-send and result transactions, retry decision, deadline sweeper, per-channel advisory lock). Design in `ARCHITECTURE.md` §7. It sends `Idempotency-Key` only, with no hash header (see Phase 3).
 
-Do not start it until the user has reviewed and committed Phase 3 and approved Phase 4.
+Do not start it until the user approves Phase 4.
