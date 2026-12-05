@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-05, from the working tree on top of commit `8aa1a9a`. **Phase 4 is implemented but not committed.**
+Last updated: 2026-12-05, after commit `0ad0d60`. **Phase 4 is done and committed; Phase 5 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `8aa1a9a` "docs: record phase 3 commit in progress", on top of `a9e806a` (Phase 3) |
-| Working tree | Phase 4 uncommitted: 4 modified files (`cmd/worker/main.go`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, `DECISIONS.md`) plus this file, 19 new files under `internal/ratelimit`, `internal/delivery`, `internal/dispatch` |
-| Remote `origin/main` | `git push origin main` succeeded (`ae13eba..a9e806a`) and `git branch -vv` shows `main` level with `origin/main`. GitHub Actions for this push was not looked at |
+| Last commit | `0ad0d60` "feat: implement reliable async delivery worker" (Phase 4) |
+| Working tree | Clean after `0ad0d60` (only this status update since) |
+| Remote `origin/main` | After `git fetch`, `git branch -vv` shows `main` at `0ad0d60`, level with `origin/main`. GitHub Actions for this push was not looked at |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
 
@@ -26,6 +26,7 @@ Commits so far:
 | `ae13eba` | `CLAUDE.md` and `docs/PROGRESS.md` |
 | `a9e806a` | Phase 3: mock provider (19 files: 9 modified, 10 new) |
 | `8aa1a9a` | `docs/PROGRESS.md`: Phase 3 commit recorded |
+| `0ad0d60` | Phase 4: delivery core, including the review fixes (24 files: 5 modified, 19 new) |
 
 ## Phase status
 
@@ -35,7 +36,7 @@ Commits so far:
 | 1. Schema and seed | Done | `912642b` |
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
 | 3. Mock provider | Done, reviewed by the user | `a9e806a` |
-| 4. Delivery core | **Done, review fixes applied, awaiting the user's review** | not committed |
+| 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
 | 5. LLM layer | Next, not started (needs approval) | |
 | 6. Campaign service and API | Not started | |
 | 7. End-to-end reliability | Not started | |
@@ -67,7 +68,7 @@ Commits so far:
 - Design changes recorded in `ARCHITECTURE.md` §3, §4.4 item 5, §4.6, §7.8, §10 and `DECISIONS.md` D-12 (hash computed by the provider only, replay answered before rate limit and chaos, permanent payload rejections recorded, key-based chaos determinism). **Deviation from the earlier text:** the worker no longer sends `X-Payload-Hash` (Phase 4 must not).
 - No migration changed; the code matches the existing `provider` migration (it never writes `http_status=422`, which the CHECK still allows).
 
-### Phase 4: delivery core (not committed)
+### Phase 4: delivery core
 - `internal/ratelimit`: `clock.go` (`Clock`, `RealClock`, `FakeClock`), `gate.go` (start gate: sliding-window log, at most N admissions in any `StartWindow` = 1 s + 50 ms, takes a deadline, records nothing on cancel or expiry), `pacer.go` (own GCRA-like pacer, burst 1; a 429 halves the rate down to `min(10, max)`, +10/s every 5 s from the last change; a rate change reschedules from the last start, so no burst after a 429). No new dependency (`golang.org/x/time/rate` was not added).
 - `internal/delivery`: `policy.go` (response and error classification, `Decide` retry decision, full-jitter backoff, `Retry-After` parsing and clamping); `queue.go` (claim with the §7.3 CTE, claim and pre-send take a `DB` (the dispatcher passes the lock session), result transaction fenced by `lease_token`, `ReleaseAfterFailedPreSend` (immediate release after a pre-send error), `ReleaseLeases` by token, deadline sweeper, campaign finisher with `cancelled_outcome_unknown`, `CancelCampaign` for Phase 6, queue depth). `reservation.go`: single-use `Reservation` returned by pre-send; `Start` and `Undo` settle it once (atomic CAS); `Undo` locks the row by lease token, checks the campaign status, deletes exactly the open attempt record (otherwise rolls back) and sets `cancelled/campaign_cancelled` for a cancelled campaign, else `pending`/`retry_scheduled`. `deliverytest/fixtures.go`: integration fixtures.
 - `internal/dispatch`: `lock.go` (per-channel session advisory lock on a dedicated connection, `application_name` with the worker id, heartbeat via `pg_locks`; a one-slot semaphore serialises heartbeat and transactions on that connection, and a busy tick is skipped, not counted as a loss), `provider.go` (`prepare` builds the request before the gate, `do` sends it; HTTP client: `Idempotency-Key` only, no hash header, `GetBody = nil` so net/http never re-sends silently), `dispatcher.go` (lock loop, handover grace; claim → semaphore → pre-send on the lock session → pacer → prepare → start gate with the reservation deadline → `Start` → HTTP; started requests always finish and are recorded; an unstarted reservation is undone on shutdown, lock loss, cancellation or expiry), `maintenance.go` (deadline sweeper every 10 s, campaign finisher every 5 s).
@@ -84,7 +85,7 @@ Commits so far:
 
 ## Test results
 
-Run on 2026-12-05 against the current (uncommitted) Phase 4 working tree, after the review fixes:
+Run on 2026-12-05 against the Phase 4 working tree (after the review fixes) later committed as `0ad0d60`:
 
 | Command | Result |
 |---|---|
@@ -180,4 +181,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope from the Phase 5 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/llm` (`mock`, `anthropic`, repair loop). Verification tests: success after repair, repair exhausted, broken JSON, timeout, stream fixture parsing. It adds the planned `anthropic-sdk-go` dependency and uses model `claude-sonnet-5-5`.
 
-Do not start it until the user has reviewed Phase 4 and approves Phase 5.
+Phase 4 is accepted; do not start Phase 5 until the user explicitly approves it.
