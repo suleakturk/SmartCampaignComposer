@@ -2,15 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-05, from the repository at commit `0dfe0d8` (clean working tree at the time, apart from this file and `CLAUDE.md`).
+Last updated: 2026-12-05, from the repository at commit `ae13eba` plus the **uncommitted** Phase 3 working tree.
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `0dfe0d8` "feat: add segment, content and audience domain logic (phase 2)", 2026-12-05 |
-| Local `origin/main` ref | equals `HEAD` (`0dfe0d8`). The remote was **not fetched**, so this is the last known remote state, not a fresh check |
+| Last commit | `ae13eba` "docs: add project instructions and progress tracking" (on top of the Phase 2 commit `0dfe0d8`) |
+| Working tree | **Phase 3 is not committed** (8 files modified, `internal/mockprovider/` new). The user commits |
+| Remote `origin/main` ref | not re-checked in this session; the remote was **not fetched**, so this is at best the last known remote state |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
 
@@ -30,8 +31,8 @@ Commits so far:
 | 0. Skeleton and toolchain | Done | `cf2888d` |
 | 1. Schema and seed | Done | `912642b` |
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
-| 3. Mock provider | **Next, not started** | |
-| 4. Delivery core | Not started | |
+| 3. Mock provider | **Implemented and verified locally, awaiting the user's review; not committed** | not committed |
+| 4. Delivery core | **Next, not started** | |
 | 5. LLM layer | Not started | |
 | 6. Campaign service and API | Not started | |
 | 7. End-to-end reliability | Not started | |
@@ -57,18 +58,28 @@ Commits so far:
 - `internal/contact` (changed from Phase 1): `TrimCutset`/`Trim`; `EmailPattern` spells out whitespace instead of `[[:space:]]`, because Go and PostgreSQL disagreed about non-ASCII whitespace (found by the Phase 2 integration tests).
 - Design additions recorded in `ARCHITECTURE.md` §4.2, §8, §9 and `DECISIONS.md` D-19.
 
+### Phase 3: mock provider (uncommitted)
+- `internal/mockprovider`: `payload.go` (strict request parsing, permanent payload rules, canonical JSON and server-side SHA-256), `window.go` (per-channel sliding window, half-open 1 s, release of a slot, per-second admission counts), `chaos.go` (rates as a pure function of seed, key and per-key request number; deterministic rules), `store.go` (insert-or-return in one transaction, lookup, listing, counts), `server.go` (request flow, per-key lock, replay), `admin.go`.
+- `cmd/mockprovider` opens the provider database and registers the handlers; `internal/config` gained the mock provider settings (`PROVIDER_DATABASE_URL`, `PROVIDER_ADMIN`, `PROVIDER_RATE_LIMIT`, `PROVIDER_RETRY_AFTER`, `CHAOS_*`, `LATENCY_*`); `.env.example` and `docker-compose.yml` pass them through.
+- Design changes recorded in `ARCHITECTURE.md` §3, §4.4 item 5, §4.6, §7.8, §10 and `DECISIONS.md` D-12 (hash computed by the provider only, replay answered before rate limit and chaos, permanent payload rejections recorded, key-based chaos determinism). **Deviation from the earlier text:** the worker no longer sends `X-Payload-Hash` (Phase 4 must not).
+- No migration changed; the code matches the existing `provider` migration (it never writes `http_status=422`, which the CHECK still allows).
+
 ## Test results
 
-Run on 2026-12-05 against `0dfe0d8`:
+Run on 2026-12-05 against `ae13eba` plus the uncommitted Phase 3 tree:
 
 | Command | Result |
 |---|---|
-| `go test -count=1 -race -tags integration -v ./...` (Postgres from compose) | 91 top-level tests, 385 subtests, **0 failures, 0 skips** |
-| `make check` (lint, build, tests, web, compose config, test inventory) | exit 0; golangci-lint 0 issues; web Vitest 2 of 2 |
+| `make check` (vet, golangci-lint v2.15.0, build, `go test -race -count=1 -tags integration ./...` against the compose Postgres, web build and Vitest, compose config, test inventory) | exit 0; golangci-lint **0 issues**; web Vitest 2 of 2 |
+| `go test -count=1 -race -tags integration -v ./...` (same database, run through Docker) | 134 top-level tests, 438 subtests, **0 failures, 0 skips** |
+| `go test -race -tags integration -count=5 ./internal/mockprovider/` | passed, run after the per-key lock was added (stability check, not a proof of absence of flakes) |
+| `go test -count=1 -race ./internal/mockprovider/` (no build tag) | 20 top-level tests, 39 subtests, 0 failures; the 20 integration tests are not part of it |
 
-Per package (top-level / subtests): `audience` 14/23, `config` 9/19, `contact` 3/0, `content` 25/211, `httpserver` 3/2, `seed` 8/0, `segment` 15/67, `store` 14/63. The Go figures are from the integration run above. The web figure and lint result are from the last `make check` run during Phase 2 review; only documentation files changed after that run, before the commit.
+Per package (top-level / subtests): `audience` 14/23, `config` 12/33, `contact` 3/0, `content` 25/211, `httpserver` 3/2, `mockprovider` 40/39, `seed` 8/0, `segment` 15/67, `store` 14/63. `config` grew by 3 top-level tests (mock provider defaults, overrides, validation); `mockprovider` is new (20 unit + 20 integration tests).
 
-Go packages **without tests**: `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` (test helper). Tests for the `cmd/*` binaries arrive with phases 3, 4 and 6.
+Two checks beyond the suite: deliberately removing the slot release and, separately, the per-key lock made `TestSend_TwoProcessesRaceOnOneKeyAndTheLoserGivesItsSlotBack` and `TestSend_ConcurrentSameKeyAcceptsExactlyOnce` fail, then the code was restored. A manual smoke test built the `mock-provider` image with `docker compose up -d --build mock-provider` and used `curl` for accept, byte-identical replay with `Idempotent-Replay: true`, 422 for a different payload, `/admin/stats`, `/admin/reset`, and 404 on `/admin/stats` with `PROVIDER_ADMIN` unset. That smoke test is not automated.
+
+Go packages **without tests**: `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` (test helper). Tests for the `cmd/*` binaries arrive with phases 4 and 6 (`cmd/mockprovider` is wiring; its behaviour is tested through `internal/mockprovider`).
 
 `audience` SQL paths run only with `-tags integration`; plain `go test ./...` does not execute them.
 
@@ -83,9 +94,20 @@ Decisions and work that are not done:
 Not verified:
 - GitHub Actions results (see above).
 - The real Claude API and the planned `anthropic-sdk-go` integration; nothing calls the API yet and the SDK is not in `go.mod`.
-- `docker compose up` after Phase 2 was not re-run; Phase 2 added no service or binary behaviour, but it was not exercised.
+- A full `docker compose up` of every service was not run. Only `mock-provider` (with its `postgres` and `migrate` dependencies) was built and started for the smoke test; `api`, `worker` and `web` were not started in this phase.
 
 ## Known technical limitations and debt
+
+Phase 3:
+- **Counters, the per-key request numbers and chaos rules live in memory** and vanish on restart or `POST /admin/reset`. Only `idempotency_records` is persistent. After a restart `nth_request_for_key` starts again at 1 for an existing key.
+- **Chaos determinism is per key, not global.** For a given seed, key and attempt number the decision is always the same, but the numbering of *concurrent* requests with the same key follows arrival order, delays use the real clock, and window 429s depend on real time. Only the sliding window is tested with a fake clock.
+- **The mock provider is a single instance by design, and its rate-limit window is per process.** Two instances with `PROVIDER_RATE_LIMIT=100` would together accept up to 200 requests per second per channel, and `/admin/stats` would not sum them. Compose runs one instance, but nothing enforces it. The 100 messages/second/channel guarantee belongs to the sender (per-channel advisory lock and single pacer, Phase 4, not implemented yet); the provider window only cross-checks it. No test measures multi-instance throughput. Recorded in `ARCHITECTURE.md` §7.8 and `DECISIONS.md` D-12.
+- **The per-key lock is in-process.** Across several provider processes only the database arbitrates (tested with two `Server` instances on one database, not with two OS processes). A race loser there briefly occupies a window slot before releasing it, so a concurrent duplicate can still be throttled for an instant when the window is nearly full.
+- **Window admissions are counted before chaos** (a request that then gets a chaos 5xx still used a slot, like a real provider would see it). `window_throttled` and `chaos_*` counters are not persistent.
+- **Request size and format limits are the mock's own** (64 KiB body, 255-character key, no SMS length check, `to` must match the E.164 or e-mail pattern and not be padded). The real worker (Phase 4) has not been run against them.
+- `/admin/messages` returns up to `limit` (default 1,000, max 100,000) accepted records in one response; `/admin/stats` returns a per-key map, which is large for very big runs. Fine for the 2,000-message e2e plan.
+- **No real HTTP-level test of `cmd/mockprovider`**: its wiring (pool, config logging) is covered only by the manual smoke test above. `drop_after_accept` is implemented with `panic(http.ErrAbortHandler)`, which the Go server turns into a closed connection; the tests observe the client error, not the TCP-level detail.
+- `PROVIDER_ADMIN`, chaos and rate settings are validated, but a value like `PROVIDER_RATE_LIMIT` above 100 is allowed on purpose (the case limit applies to the worker, not to the mock).
 
 Phase 2:
 - **Exact per-recipient checks are not wired into any flow yet.** `Render` plus `ValidateRenderedSMS`/`ValidateRenderedEmail` exist, and `TestRecipientsRenderValidate_OnSeedData` runs them on the seed, but that test is not the approval flow. Phase 6 must run the exact check on its own recipients inside the approval transaction.
@@ -97,10 +119,10 @@ Phase 2:
 - Segment time windows use `now - n days` on `timestamptz`; this assumes a UTC session time zone (the compose database is UTC).
 - City validity depends on the caller passing the set of codes from the `cities` table to `segment.Validate`; `segment.Compile` does not check it.
 
-Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): lock-handover timing is designed but not implemented or tested (Phase 4); single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is unused until Phase 3.
+Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): lock-handover timing is designed but not implemented or tested (Phase 4); single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 3, mock provider
+## Next: Phase 4, delivery core
 
-Scope and verification tests are in the Phase 3 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) and the design in `ARCHITECTURE.md` §7.8 and §10 ("Mock provider"), with D-12. In short: `internal/mockprovider` and the real handlers in `cmd/mockprovider` (`/sms/send`, `/email/send`, admin endpoints), idempotency records written in the same transaction that accepts the message, chaos mode (5xx, 429, delays, accept-then-drop-response), sliding-window rate limit per channel. It builds on the `provider` database migration from Phase 1.
+Scope and verification tests are in the Phase 4 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/delivery`, `internal/ratelimit`, `internal/dispatch` and `cmd/worker` (claim and lease, pacer at 100/s with burst 1, pre-send and result transactions, retry decision, deadline sweeper, per-channel advisory lock). Design in `ARCHITECTURE.md` §7. It sends `Idempotency-Key` only, with no hash header (see Phase 3).
 
-Do not start it until the user approves.
+Do not start it until the user has reviewed and committed Phase 3 and approved Phase 4.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -88,10 +89,29 @@ type Worker struct {
 	LockHeartbeatTimeout  time.Duration
 }
 
-// MockProvider is the configuration of cmd/mockprovider. Chaos settings are
-// added together with the provider implementation.
+// MockProvider is the configuration of cmd/mockprovider.
+//
+// The four chaos rates are mutually exclusive outcomes of one draw per
+// request, so their sum may not exceed 1. They apply only to requests that
+// would create a new record; replays are never disturbed.
 type MockProvider struct {
-	HTTPAddr string
+	HTTPAddr    string
+	DatabaseURL string
+	// Admin enables /admin/*. Without it those paths answer 404.
+	Admin bool
+
+	// RateLimit is the sliding-window limit (requests per second, per channel).
+	RateLimit int
+	// RetryAfter is the Retry-After value sent with 429 (whole seconds, rounded up).
+	RetryAfter time.Duration
+
+	ChaosSeed                int64
+	Chaos5xxRate             float64
+	Chaos429Rate             float64
+	ChaosPermanentRate       float64
+	ChaosDropAfterAcceptRate float64
+	LatencyMin               time.Duration
+	LatencyMax               time.Duration
 }
 
 // LoadAPI reads and validates the API configuration.
@@ -154,7 +174,29 @@ func LoadWorker(lookup LookupFunc) (Worker, error) {
 // LoadMockProvider reads and validates the mock provider configuration.
 func LoadMockProvider(lookup LookupFunc) (MockProvider, error) {
 	r := reader{lookup: lookup}
-	cfg := MockProvider{HTTPAddr: r.str("PROVIDER_HTTP_ADDR", ":8090")}
+	cfg := MockProvider{
+		HTTPAddr:    r.str("PROVIDER_HTTP_ADDR", ":8090"),
+		DatabaseURL: r.required("PROVIDER_DATABASE_URL"),
+		Admin:       r.bool("PROVIDER_ADMIN", false),
+
+		RateLimit:  r.int("PROVIDER_RATE_LIMIT", MaxRatePerChannel),
+		RetryAfter: r.duration("PROVIDER_RETRY_AFTER", time.Second),
+
+		ChaosSeed:                r.int64("CHAOS_SEED", 1),
+		Chaos5xxRate:             r.rate("CHAOS_5XX_RATE"),
+		Chaos429Rate:             r.rate("CHAOS_429_RATE"),
+		ChaosPermanentRate:       r.rate("CHAOS_PERMANENT_RATE"),
+		ChaosDropAfterAcceptRate: r.rate("CHAOS_DROP_AFTER_ACCEPT_RATE"),
+		LatencyMin:               r.duration("LATENCY_MIN", 0),
+		LatencyMax:               r.duration("LATENCY_MAX", 0),
+	}
+
+	r.check(cfg.RateLimit >= 1, "PROVIDER_RATE_LIMIT", "must be at least 1")
+	r.check(cfg.RetryAfter >= time.Second, "PROVIDER_RETRY_AFTER", "must be at least 1s (the header carries whole seconds)")
+	r.check(cfg.LatencyMin >= 0, "LATENCY_MIN", "must not be negative")
+	r.check(cfg.LatencyMax >= cfg.LatencyMin, "LATENCY_MAX", "must be greater than or equal to LATENCY_MIN")
+	sum := cfg.Chaos5xxRate + cfg.Chaos429Rate + cfg.ChaosPermanentRate + cfg.ChaosDropAfterAcceptRate
+	r.check(sum <= 1, "CHAOS_*_RATE", fmt.Sprintf("rates are exclusive outcomes and must sum to at most 1, got %g", sum))
 	return cfg, r.err()
 }
 
@@ -211,6 +253,46 @@ func (r *reader) int(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func (r *reader) int64(key string, def int64) int64 {
+	v, ok := r.raw(key)
+	if !ok {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		r.addf(key, "must be an integer, got %q", v)
+		return def
+	}
+	return n
+}
+
+func (r *reader) bool(key string, def bool) bool {
+	v, ok := r.raw(key)
+	if !ok {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		r.addf(key, "must be true or false, got %q", v)
+		return def
+	}
+	return b
+}
+
+// rate reads a probability in [0, 1]; the default is 0 (chaos off).
+func (r *reader) rate(key string) float64 {
+	v, ok := r.raw(key)
+	if !ok {
+		return 0
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(f) || f < 0 || f > 1 {
+		r.addf(key, "must be a number between 0 and 1, got %q", v)
+		return 0
+	}
+	return f
 }
 
 func (r *reader) duration(key string, def time.Duration) time.Duration {

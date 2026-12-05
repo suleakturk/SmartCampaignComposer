@@ -98,6 +98,8 @@ services:
       timeout: 3s
       retries: 10
 
+  # Single instance by design: the rate-limit window and counters live in the
+  # process (docs/ARCHITECTURE.md §7.8). Do not scale this service.
   mock-provider:
     <<: *go-service
     build:
@@ -106,6 +108,16 @@ services:
       args: { CMD: mockprovider }
     environment:
       PROVIDER_DATABASE_URL: postgres://scc:scc@postgres:5432/provider?sslmode=disable
+      PROVIDER_RATE_LIMIT: ${PROVIDER_RATE_LIMIT:-100}
+      PROVIDER_RETRY_AFTER: ${PROVIDER_RETRY_AFTER:-1s}
+      PROVIDER_ADMIN: ${PROVIDER_ADMIN:-false}
+      CHAOS_SEED: ${CHAOS_SEED:-1}
+      CHAOS_5XX_RATE: ${CHAOS_5XX_RATE:-0}
+      CHAOS_429_RATE: ${CHAOS_429_RATE:-0}
+      CHAOS_PERMANENT_RATE: ${CHAOS_PERMANENT_RATE:-0}
+      CHAOS_DROP_AFTER_ACCEPT_RATE: ${CHAOS_DROP_AFTER_ACCEPT_RATE:-0}
+      LATENCY_MIN: ${LATENCY_MIN:-0s}
+      LATENCY_MAX: ${LATENCY_MAX:-0s}
     depends_on:
       migrate: { condition: service_completed_successfully }
     ports:

@@ -222,16 +222,97 @@ func TestLoadWorker_DoesNotNeedLLMSettings(t *testing.T) {
 	}
 }
 
-func TestLoadMockProvider(t *testing.T) {
-	cfg, err := LoadMockProvider(env(nil))
+var validProviderEnv = map[string]string{
+	"PROVIDER_DATABASE_URL": "postgres://scc:scc@localhost:5432/provider",
+}
+
+func TestLoadMockProvider_Defaults(t *testing.T) {
+	cfg, err := LoadMockProvider(env(validProviderEnv))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.HTTPAddr != ":8090" {
-		t.Errorf("addr = %q", cfg.HTTPAddr)
+	want := MockProvider{
+		HTTPAddr:    ":8090",
+		DatabaseURL: validProviderEnv["PROVIDER_DATABASE_URL"],
+		RateLimit:   100,
+		RetryAfter:  time.Second,
+		ChaosSeed:   1,
 	}
-	cfg, _ = LoadMockProvider(env(map[string]string{"PROVIDER_HTTP_ADDR": ":9999"}))
-	if cfg.HTTPAddr != ":9999" {
-		t.Errorf("override ignored: %q", cfg.HTTPAddr)
+	if cfg != want {
+		t.Errorf("defaults mismatch\n got: %+v\nwant: %+v", cfg, want)
+	}
+	if cfg.Admin {
+		t.Error("admin endpoints must be off by default")
+	}
+}
+
+func TestLoadMockProvider_Overrides(t *testing.T) {
+	cfg, err := LoadMockProvider(env(merge(validProviderEnv, map[string]string{
+		"PROVIDER_HTTP_ADDR":           ":9999",
+		"PROVIDER_ADMIN":               "true",
+		"PROVIDER_RATE_LIMIT":          "7",
+		"PROVIDER_RETRY_AFTER":         "3s",
+		"CHAOS_SEED":                   "-42",
+		"CHAOS_5XX_RATE":               "0.05",
+		"CHAOS_429_RATE":               "0.05",
+		"CHAOS_PERMANENT_RATE":         "0.1",
+		"CHAOS_DROP_AFTER_ACCEPT_RATE": "0.1",
+		"LATENCY_MIN":                  "5ms",
+		"LATENCY_MAX":                  "20ms",
+	})))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := MockProvider{
+		HTTPAddr: ":9999", DatabaseURL: validProviderEnv["PROVIDER_DATABASE_URL"], Admin: true,
+		RateLimit: 7, RetryAfter: 3 * time.Second, ChaosSeed: -42,
+		Chaos5xxRate: 0.05, Chaos429Rate: 0.05, ChaosPermanentRate: 0.1, ChaosDropAfterAcceptRate: 0.1,
+		LatencyMin: 5 * time.Millisecond, LatencyMax: 20 * time.Millisecond,
+	}
+	if cfg != want {
+		t.Errorf("overrides mismatch\n got: %+v\nwant: %+v", cfg, want)
+	}
+}
+
+func TestLoadMockProvider_Validation(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{"database url missing", map[string]string{"PROVIDER_DATABASE_URL": ""}, "PROVIDER_DATABASE_URL: is required"},
+		{"admin not a bool", map[string]string{"PROVIDER_ADMIN": "yes please"}, `PROVIDER_ADMIN: must be true or false, got "yes please"`},
+		{"rate limit zero", map[string]string{"PROVIDER_RATE_LIMIT": "0"}, "PROVIDER_RATE_LIMIT: must be at least 1"},
+		{"rate limit not a number", map[string]string{"PROVIDER_RATE_LIMIT": "lots"}, `PROVIDER_RATE_LIMIT: must be an integer, got "lots"`},
+		{"retry after below one second", map[string]string{"PROVIDER_RETRY_AFTER": "500ms"}, "PROVIDER_RETRY_AFTER: must be at least 1s"},
+		{"retry after not a duration", map[string]string{"PROVIDER_RETRY_AFTER": "soon"}, "PROVIDER_RETRY_AFTER: must be a Go duration"},
+		{"seed not an integer", map[string]string{"CHAOS_SEED": "1.5"}, `CHAOS_SEED: must be an integer, got "1.5"`},
+		{"rate above one", map[string]string{"CHAOS_5XX_RATE": "1.5"}, "CHAOS_5XX_RATE: must be a number between 0 and 1"},
+		{"rate negative", map[string]string{"CHAOS_429_RATE": "-0.1"}, "CHAOS_429_RATE: must be a number between 0 and 1"},
+		{"rate NaN", map[string]string{"CHAOS_PERMANENT_RATE": "NaN"}, "CHAOS_PERMANENT_RATE: must be a number between 0 and 1"},
+		{"rate not a number", map[string]string{"CHAOS_DROP_AFTER_ACCEPT_RATE": "some"}, "CHAOS_DROP_AFTER_ACCEPT_RATE: must be a number"},
+		{"rates sum above one", map[string]string{"CHAOS_5XX_RATE": "0.6", "CHAOS_429_RATE": "0.6"}, "CHAOS_*_RATE: rates are exclusive outcomes and must sum to at most 1"},
+		{"latency max below min", map[string]string{"LATENCY_MIN": "20ms", "LATENCY_MAX": "5ms"}, "LATENCY_MAX: must be greater than or equal to LATENCY_MIN"},
+		{"latency negative", map[string]string{"LATENCY_MIN": "-1s"}, "LATENCY_MIN: must not be negative"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := LoadMockProvider(env(merge(validProviderEnv, tt.env)))
+			if err == nil {
+				t.Fatalf("expected error containing %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %q does not contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadMockProvider_RatesSummingToExactlyOneAreAllowed(t *testing.T) {
+	_, err := LoadMockProvider(env(merge(validProviderEnv, map[string]string{
+		"CHAOS_5XX_RATE": "0.25", "CHAOS_429_RATE": "0.25", "CHAOS_PERMANENT_RATE": "0.25", "CHAOS_DROP_AFTER_ACCEPT_RATE": "0.25",
+	})))
+	if err != nil {
+		t.Fatalf("sum of exactly 1 must be accepted: %v", err)
 	}
 }

@@ -17,7 +17,7 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 | D-09 | Consent üç noktada; gönderim öncesi kontrol `lease_token` korumalı tek tx | Kabul (v2) |
 | D-10 | Kanal başına ayrı advisory lock + lock sahibinde tek pacer (100/s, burst 1) | Kabul (v2) |
 | D-11 | Retry: toplam deneme sınırı 8 (429 dahil), `Retry-After` sınırı 300s, 30 dk deadline | Kabul (v2) |
-| D-12 | Idempotency: `deliveries.id` = key, provider kaydı kabul tx'inde kalıcı | Kabul (v2) |
+| D-12 | Idempotency: `deliveries.id` = key, provider kaydı kabul tx'inde kalıcı; hash provider'da, replay rate limit'ten önce | Kabul (v2, Faz 3'te güncellendi) |
 | D-13 | Readiness ile provider gönderim sağlığı ayrı | Kabul |
 | D-14 | Canlı güncellemeler SSE | Kabul |
 | D-15 | CI MVP'de, zamanlanmış gönderim dışında | Kabul |
@@ -154,6 +154,13 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 - **Gerekçe:** At-least-once deneme ve idempotent alıcı birleşince fiilen tek gönderim elde edilir. Kabul ile kayıt aynı commit'te olduğu için arada tutarsız bir durum oluşamaz.
 - **Doğrulama:** `tests/e2e/ack_loss_test.go` (ARCHITECTURE §7.8): kabul edildikten sonra yanıtı kaybolan istek, ardından worker'ın çöktüğü lease devri, eşzamanlı aynı key ve 2.000 mesajlık chaos koşusu. Hepsinde provider'da key başına tek kabul olduğu assert edilir.
 - **Sınır:** Garanti provider'ın idempotency desteğine dayanır. Desteklemeyen provider için kanal bazında at-most-once modu gerekir (MVP dışı).
+- **Faz 3'te eklenenler (aynı kararın uygulaması, bkz. ARCHITECTURE §7.8 ve §10):**
+  - **Payload hash yalnızca provider tarafındadır.** İstemciden hash (`X-Payload-Hash`) kabul edilmez. Provider ayrıştırıp doğruladığı isteği kanonik JSON'a çevirir (`channel, to, subject, body, sms_encoding`) ve SHA-256 alır; alan sırası ve boşluk sonucu değiştirmez. Worker hash göndermez. Önceki metin worker'ın bu header'ı göndereceğini söylüyordu; kaldırıldı, çünkü istemcinin hash'ine güvenmek idempotency çakışma tespitini istemcinin dürüstlüğüne bağlardı.
+  - **Replay kontrolü rate limit ve chaos'tan önce yapılır.** Daha önce kabul edilmiş aynı isteğin tekrarı yeni bir gönderim değildir, bu yüzden pencereyi tüketmez ve 429/5xx almaz. Önceki sıralama (limit, chaos, sonra kayıt) replay'i de sınırlıyordu. Eşzamanlı kopyalar süreç içinde anahtar başına kilitle sıraya girer; birden çok süreçte DB çakışması karar verir ve kaybeden aldığı pencere slotunu iade eder.
+  - **Kalıcı payload reddi de kaydedilir** (`INVALID_RECIPIENT` gibi 400'ler); bozuk istek (key yok, gövde ayrıştırılamıyor) kaydedilmez, çünkü kanonik payload kurulamaz.
+  - **Chaos determinizmi key bazlıdır:** karar `(seed, key, o key için istek numarası)` fonksiyonudur, paylaşılan rastgele akış yoktur; eşzamanlılık sonucu değiştirmez.
+- **Tek instance (bilinçli MVP sınırı):** Mock provider tek süreçtir; kayan pencere ve sayaçlar bellektedir, rate limiter PostgreSQL'e taşınmadı. Kanal başına 100/s garantisi gönderen tarafta (D-10: kanal başına advisory lock + tek pacer) verilir; provider penceresi bunu sınayan bağımsız bir kontroldür ve yalnızca tek instance'ta anlamlıdır.
+- **Sonuç:** Pencere yalnızca gerçekten yeni olan istekleri sayar; bir aynı-key kopyası yoğun anda 429 almaz (tek süreçte).
 
 ## D-13 — Readiness ile gönderim sağlığı ayrı
 

@@ -105,7 +105,18 @@ docs/
 | `LOCK_HEARTBEAT_INTERVAL` | `2s` | Advisory lock bağlantısının yoklanma aralığı. |
 | `LOCK_HEARTBEAT_TIMEOUT` | `1s` | Yoklama bu sürede yanıt vermezse dispatcher durur. |
 
-Mock provider: `CHAOS_SEED`, `CHAOS_5XX_RATE`, `CHAOS_429_RATE`, `CHAOS_PERMANENT_RATE`, `CHAOS_DROP_AFTER_ACCEPT_RATE`, `LATENCY_MIN/MAX`, `PROVIDER_RATE_LIMIT` (kanal başına kayan pencere), `PROVIDER_RETRY_AFTER`.
+Mock provider (`cmd/mockprovider`):
+
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `PROVIDER_DATABASE_URL` | **zorunlu** | `provider` veritabanı (idempotency kayıtları). |
+| `PROVIDER_HTTP_ADDR` | `:8090` | |
+| `PROVIDER_ADMIN` | `false` | `true` değilse `/admin/*` yolları `404` döner. |
+| `PROVIDER_RATE_LIMIT` | `100` | Kanal başına kayan pencere (1 saniye) limiti, istek/saniye. En az 1. |
+| `PROVIDER_RETRY_AFTER` | `1s` | 429 yanıtlarındaki `Retry-After` (tam saniyeye yukarı yuvarlanır). En az `1s`. |
+| `CHAOS_SEED` | `1` | Chaos kararlarının tohumu. |
+| `CHAOS_5XX_RATE`, `CHAOS_429_RATE`, `CHAOS_PERMANENT_RATE`, `CHAOS_DROP_AFTER_ACCEPT_RATE` | `0` | Her biri 0–1. Aynı isteğin **ayrışık** sonuçlarıdır, toplamı en çok 1 olmalı. |
+| `LATENCY_MIN`, `LATENCY_MAX` | `0s` | Yeni bir isteğin işlenmeden önce beklediği süre aralığı (`MAX ≥ MIN`). |
 
 ## 4. Veri modeli
 
@@ -274,7 +285,7 @@ Amaç: onaylanan alıcılar ve kişiselleştirilmiş içerik, kullanıcı ya da 
      4. Kolon kapsama kontrolü: tablodaki her kolon "payload" ya da "operasyonel" listelerinden tam olarak birinde olmalı. Listelenmemiş bir kolon testi düşürür.
 3. **Kampanyanın onaylanmış tanımı da dondurulur.** `campaigns` üzerindeki trigger, `approved_at IS NOT NULL` olduktan sonra `segment`, `sms_body`, `email_subject`, `email_body`, `channels` ve `*_version` kolonlarının değişmesini engeller. API de 409 döner, trigger ikinci savunma hattıdır.
 4. **Silme koruması.** `ON DELETE RESTRICT` sayesinde delivery'si olan kullanıcı veya kampanya silinemez. `deliveries` üzerindeki `BEFORE DELETE` trigger'ı (`deliveries_forbid_delete`) satır silmeyi reddeder. `REVOKE DELETE` yerine trigger seçildi, çünkü uygulama ve migration tek bir DB rolü kullanıyor ve tablo sahibi yetkiyi kendine geri verebilir; trigger rolden bağımsızdır. Seed'in `-reset` seçeneği ve testler `TRUNCATE` kullanır (satır trigger'larını tetiklemez).
-5. **Bütünlük kontrolü.** `payload_hash` onayda hesaplanır, provider'a gönderilen payload ile birlikte idempotency doğrulamasında kullanılır (bkz. 7.8). Test, snapshot'tan yeniden hesaplanan hash'in eşleştiğini doğrular.
+5. **Bütünlük kontrolü.** `payload_hash` onayda hesaplanır ve snapshot'ın bütünlüğünü denetlemek içindir. Provider'a gönderilmez: provider kendi kanonik hash'ini kendisi hesaplar (bkz. 7.8). Test, snapshot'tan yeniden hesaplanan hash'in eşleştiğini doğrular.
 6. **Doğrulanan = gönderilen.** Limit kontrolü (§9) `deliveries.body`'ye yazılan metin üzerinde yapılır. Gönderim sırasında yeniden render edilmez.
 
 **Bilinçli istisna:** Kullanıcı onaydan sonra telefonunu değiştirirse mesaj onaydaki eski numaraya gider. Bu, snapshot tutarlılığı için kabul edilen davranıştır. Consent ise her zaman güncel değerden okunur.
@@ -296,6 +307,10 @@ idempotency_records (
 ```
 
 Mock provider için "mesajı gönderdim" ile "kaydı yazdım" aynı olaydır: `outcome='accepted'` satırları teslim edilen mesajların listesidir (`GET /admin/messages`).
+
+- `outcome='rejected'` kalıcı ret demektir: payload doğrulamasından (`INVALID_RECIPIENT` vb.) ya da chaos `reject_permanent` kararından gelir; `http_status=400` ve `provider_msg_id IS NULL`.
+- `http_status=422` şemada izinli ama **kod bunu hiç yazmaz**: anahtar yeniden kullanımı kaydedilmez.
+- `response_body` PostgreSQL'in `jsonb` metin biçiminde döner (`{"a": 1}`, iki nokta sonrası boşluk). İlk yanıt da replay de bu metni **birebir** sunar; bu yüzden ikisi bayt bayt aynıdır.
 
 ## 5. Kampanya state machine
 
@@ -551,29 +566,44 @@ Hiç denenmeden süresi dolan mesajlar da aynı nedeni alır. `attempt_count = 0
 
 ### 7.8 Provider idempotency ve timeout sonrası davranış
 
-**Worker tarafı:** `deliveries.id` her denemede `Idempotency-Key` olarak **değiştirilmeden** gönderilir. Payload snapshot'tan geldiği için her denemede bayt bayt aynıdır. Worker `X-Payload-Hash: <payload_hash>` header'ını da gönderir.
+**Worker tarafı:** `deliveries.id` her denemede `Idempotency-Key` olarak **değiştirilmeden** gönderilir. Payload snapshot'tan geldiği için her denemede bayt bayt aynıdır. Worker hiçbir hash göndermez: provider payload hash'ini **tamamen kendisi** hesaplar, istemciden hash kabul etmez (bir `X-Payload-Hash` header'ı varsa yok sayılır).
 
 **Mock provider istek işleme sırası:**
 
 ```
-1. Idempotency-Key yoksa → 400.
-2. Kanal kayan pencere limiti aşıldıysa → 429 (Retry-After).                    [kayıt YOK]
-3. Chaos ön-kabul kararı: gecikme, rastgele 5xx/429.                            [kayıt YOK]
+1. Idempotency-Key yoksa/255 karakterden uzunsa ya da gövde bozuksa → 400.            [kayıt YOK]
+   Bozuk: geçersiz JSON, bilinmeyen alan, eksik zorunlu alan, kanala uymayan alan.
+2. Aynı key'li istekler süreç içinde sıraya girer (anahtar başına kilit).
+3. Key için kayıt VARSA (rate limit ve chaos'tan ÖNCE):
+     payload_hash farklıysa → 422 IDEMPOTENCY_KEY_REUSED                              [kaydedilmez]
+     aynıysa → kayıttaki http_status + response_body, header: Idempotent-Replay: true
+   Replay yeni bir gönderim değildir: kayan pencereyi tüketmez, chaos'tan etkilenmez.
+4. Kanal kayan pencere limiti aşıldıysa → 429 + Retry-After.                          [kayıt YOK]
+5. Chaos ön-kabul kararı: gecikme, 5xx, 429.                                          [kayıt YOK]
    (Bu yanıtlar "işlenmedi" anlamına gelir; aynı key ile retry yeni bir deneme sayılır.)
-4. BEGIN;
-   INSERT INTO idempotency_records (key, ..., outcome, http_status, response_body, provider_msg_id)
-   VALUES (...) ON CONFLICT (idempotency_key) DO NOTHING RETURNING *;
-     ├─ eklendi → nihai karar (chaos permanent ise 'rejected' + 400, değilse 'accepted' + 200);
-     │            satır bu kararla yazılır → COMMIT → kaydedilen yanıt döner
-     └─ çakışma → SELECT kayıt;
-                  payload_hash farklıysa → 422 IDEMPOTENCY_KEY_REUSED (kaydedilmez)
-                  aynıysa → kayıttaki http_status + response_body, header: Idempotent-Replay: true
-5. Chaos kabul-sonrası: "drop_after_accept" kuralı tetiklendiyse COMMIT'ten SONRA yanıt
-   istemci timeout'unu aşacak kadar geciktirilir ya da bağlantı yanıt yazılmadan kapatılır (hijack).
+6. BEGIN;
+   INSERT INTO idempotency_records (...) ON CONFLICT (idempotency_key) DO NOTHING RETURNING *;
+     ├─ eklendi → nihai karar: payload geçersizse ya da chaos reject_permanent ise
+     │            'rejected' + 400, değilse 'accepted' + 200; COMMIT → kaydedilen yanıt döner
+     └─ çakışma → (başka bir süreç kazandı) SELECT kayıt, pencere slotu iade edilir,
+                  adım 3'teki gibi replay veya 422
+7. Chaos kabul-sonrası: "drop_after_accept" tetiklendiyse COMMIT'ten SONRA (isteğe bağlı
+   gecikmeden sonra) bağlantı yanıt yazılmadan kapatılır. Yalnızca 'accepted' kayıtlar için.
 ```
 
+**Payload hash (yalnızca provider tarafında):** İstek ayrıştırılıp doğrulandıktan sonra kanonik bir JSON üretilir: sabit alan sırasıyla `{channel, to, subject (yalnız e-posta), body, sms_encoding (yalnız SMS)}`. Hash bunun SHA-256'sıdır (hex). `channel` yoldan gelir. JSON alan sırası ve boşluklar sonucu değiştirmez; `to` ve `body` baytlarıyla birebir kullanılır (kırpma veya Unicode normalizasyonu yok). Bu hash, `deliveries.payload_hash`'ten (§4.4, snapshot bütünlüğü) bağımsızdır.
+
+**Kalıcı ve geçici hata ayrımı:**
+- *Geçici (kaydedilmez):* pencere 429'u, chaos 5xx/429, sunucu içi hata. İstemci aynı key ile tekrar dener.
+- *Kalıcı (kaydedilir, replay edilir):* ayrıştırılabilen ama kabul edilemeyen payload (`INVALID_RECIPIENT`, `INVALID_SUBJECT`, `INVALID_BODY`, `INVALID_SMS_ENCODING`) ve chaos `reject_permanent` (`REJECTED_BY_PROVIDER`). Hepsi 400'dür.
+- *Bozuk istek (kaydedilmez):* key yok ya da gövde ayrıştırılamıyor (`MISSING_IDEMPOTENCY_KEY`, `INVALID_REQUEST`). Kanonik payload kurulamadığı için kayıt anahtarı olamaz; key sonradan doğru bir istekle kullanılabilir.
+
 - **Kabul ve kayıt tek transaction'da:** Mesajın kabulü (mock'ta "gönderim" budur) ile idempotency kaydı aynı `COMMIT`'tedir. Kabul edilmiş ama kaydedilmemiş bir mesaj ya da tersi oluşamaz.
-- **Eşzamanlı aynı key:** İkinci istek `INSERT` sırasında unique index üzerinde ilk transaction'ın bitmesini bekler. Sonra çakışma alır ve ilk sonucu replay eder. Ayrı bir "processing" durumuna ve 409'a gerek kalmaz.
+- **Eşzamanlı aynı key:** Aynı süreçte anahtar başına kilit, kopyaları ilk istek bitene kadar bekletir; sonra kayıttan replay alırlar ve pencereye hiç girmezler. Birden çok provider sürecinde (testte iki `Server` ile simüle edilir) karar veritabanındadır: ikinci `INSERT` unique index üzerinde ilk transaction'ın bitmesini bekler, çakışma alır, ilk sonucu replay eder ve aldığı pencere slotunu geri verir. Ayrı bir "processing" durumuna ve 409'a gerek kalmaz.
+- **Chaos determinizmi:** Oran tabanlı kararlar paylaşılan bir rastgele akıştan değil, `SHA-256(seed | idempotency key | o key için istek numarası)` değerinden türetilir. Aynı seed ve aynı key için her denemenin sonucu, isteklerin araya girme sırasından bağımsız olarak aynıdır. Deterministik olmayan kısımlar: (a) **aynı key'li eşzamanlı** isteklerde "kaçıncı istek" numarası varış sırasına göre verilir; (b) gecikmeler gerçek saatle beklenir, yani süreye bağlı timeout sonuçları makineye göre değişebilir; (c) pencere 429'u gerçek zamana bağlıdır ve chaos kararından ayrıdır; (d) istek sayaçları bellektedir, süreç yeniden başlayınca ya da `/admin/reset` ile sıfırlanır.
+- **Tek instance (bilinçli MVP sınırı):** Mock provider **tek süreç** olarak çalışır; compose'ta tek servistir ve ölçeklenmez. Kayan pencere, istatistik sayaçları, istek numaraları ve chaos kuralları süreç belleğindedir. Birden çok instance çalışırsa her biri kendi `PROVIDER_RATE_LIMIT`'ini uygular (kanal başına toplam, instance sayısı × limit olur) ve `/admin/stats` toplamı vermez. Süreçler arasında paylaşılan tek şey `idempotency_records` tablosudur ve yalnızca tekrar/çakışma kararını verir, hız sınırını değil. Rate limiter bilerek PostgreSQL'e taşınmadı: gerçek bir provider limitini kendisi uygular, mock'un görevi gönderen tarafı sınamaktır.
+- **Kanal başına 100/s garantisi nerede:** Garanti **gönderen tarafta** verilir: kanal başına tek advisory lock sahibi dispatcher ve tek pacer (§7.1–7.2, D-10; Faz 4'te uygulanacak, henüz kodda yok). Provider'ın kayan penceresi bu garantinin yerine geçmez, onu bağımsız olarak sınayan bir kontroldür (Faz 7: her 1 saniyelik pencerede ≤100). Bu sınama yalnızca tek provider instance'ı ile anlamlıdır. Lock devri sırasındaki kısa üst üste binme (§7.1) Faz 4'te test edilecektir.
+- **İstek numarası:** Bir key için, geçerli biçimde ayrıştırılmış her istek sayılır (replay'ler ve pencere 429'ları dahil). `nth_request_for_key: 1` bu yüzden "bu key'in ilk isteği"dir.
 - **Tekrar istek ilk sonucu döner:** Kaydedilen nihai yanıt (200 veya 400, gövde ve `provider_message_id` dahil) birebir döner.
 - **Gerçek provider notu:** Gerçek bir entegrasyonda provider'ın idempotency desteği yoksa bu garanti kurulamaz. O durumda kanal bazında "belirsizse retry etme" (at-most-once) modu gerekir (MVP dışı).
 
@@ -722,10 +752,48 @@ Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" 
 | Metot | Yol | Açıklama |
 |---|---|---|
 | `POST` | `/sms/send`, `/email/send` | `Idempotency-Key` zorunlu |
-| `GET` | `/admin/messages` | Kabul edilen mesajlar |
-| `GET` | `/admin/stats` | Pencere bazlı istek sayıları, key başına istek ve kabul sayaçları |
-| `POST` | `/admin/chaos/rules` | Deterministik test kuralları (yalnızca `PROVIDER_ADMIN=true`) |
-| `POST` | `/admin/reset` | Test izolasyonu |
+| `GET` | `/admin/messages` | Kabul edilen mesajlar (`?channel=sms\|email`, `?limit=n`) |
+| `GET` | `/admin/stats` | Sayaçlar, kanal başına saniye bazında pencere girişleri, key başına istek ve kabul sayaçları |
+| `POST` | `/admin/chaos/rules` | Deterministik test kuralı ekler |
+| `POST` | `/admin/reset` | Tabloyu, sayaçları, pencereyi ve kuralları sıfırlar |
+
+Mock provider tek instance olarak çalıştırılır (bkz. §7.8, "Tek instance"); pencere ve sayaçlar süreç belleğindedir.
+
+`PROVIDER_ADMIN=true` değilse tüm `/admin/*` yolları (her metotta) `404` döner. Admin uç noktaları gönderim yolunu etkilemez: pencereyi tüketmez, yalnızca okur ya da testler arasında sıfırlar.
+
+**Gönderim isteği** (`Content-Type: application/json`, kanal yoldan gelir):
+
+```jsonc
+// POST /sms/send                       // POST /email/send
+{ "to": "+905551234567",                { "to": "ayse@example.com",
+  "body": "Merhaba Ayşe",                 "subject": "Selam",
+  "sms_encoding": "GSM7" }                "body": "Merhaba Ayşe" }   // "GSM7" | "UCS2"
+```
+
+Zorunlu alanlar: SMS için `to`, `body`, `sms_encoding`; e-posta için `to`, `subject`, `body`. Bilinmeyen alan ve kanala uymayan alan (`subject` SMS'te, `sms_encoding` e-postada) **bozuk istek**tir. İstek gövdesi en çok 64 KiB.
+
+**Yanıtlar:**
+
+| Durum | Gövde | Kaydedilir | Not |
+|---|---|---|---|
+| `200` | `{"status":"accepted","channel":"sms","provider_message_id":"pm_…"}` | evet | |
+| `200` + `Idempotent-Replay: true` | kayıttaki ilk yanıt, bayt bayt | — | Aynı key + aynı payload |
+| `400` | `{"error":{"code":"INVALID_RECIPIENT\|INVALID_SUBJECT\|INVALID_BODY\|INVALID_SMS_ENCODING\|REJECTED_BY_PROVIDER","message":…}}` | evet | Kalıcı ret; replay edilir |
+| `400` | `MISSING_IDEMPOTENCY_KEY` ya da `INVALID_REQUEST` | hayır | Bozuk istek |
+| `422` | `IDEMPOTENCY_KEY_REUSED` | hayır | Aynı key, farklı payload |
+| `429` + `Retry-After: <tam saniye>` | `RATE_LIMITED` | hayır | Kayan pencere ya da chaos |
+| `5xx` (varsayılan `503`) | `PROVIDER_UNAVAILABLE` | hayır | Yalnızca chaos; `500` iç hata için |
+
+Hata gövdesi her zaman `{"error":{"code":…,"message":…}}`. `to` doğrulaması `internal/contact` desenleriyle yapılır (E.164 / e-posta) ve baştaki-sondaki boşluğa izin vermez. Kayan pencere: kanal başına, 1 saniyelik yarı açık pencerede en çok `PROVIDER_RATE_LIMIT` giriş; reddedilen istek pencereye yazılmaz. `Retry-After` her zaman `PROVIDER_RETRY_AFTER`'ın tam saniyeye yukarı yuvarlanmış halidir (pencere 1 sn olduğundan bu her zaman yeterlidir).
+
+**Chaos kuralı** (`POST /admin/chaos/rules`, `201` ve kural `id`'si döner; kurallar oranlardan önce değerlendirilir, ilk eşleşen kazanır):
+
+```json
+{ "match": { "idempotency_key": "…", "channel": "sms", "nth_request_for_key": 1 },
+  "action": "drop_after_accept", "delay": "1s" }
+```
+
+`action`: `error_5xx` (`status` 500–599, varsayılan 503), `throttle_429`, `reject_permanent`, `drop_after_accept`. `match` alanlarının hepsi isteğe bağlıdır (boş alan her şeyle eşleşir). `delay`, `drop_after_accept` için commit'ten **sonra** bağlantı kesilmeden önce, diğerleri için işlemeden **önce** beklenir.
 
 ## 11. Frontend akışı
 
