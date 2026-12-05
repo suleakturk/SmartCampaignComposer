@@ -1,0 +1,102 @@
+# Single-command setup: docker compose up --build
+# Works without a .env file (LLM_PROVIDER defaults to mock); copy .env.example
+# to .env to override settings.
+
+x-go-service: &go-service
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: scc
+      POSTGRES_PASSWORD: scc
+      POSTGRES_DB: scc
+    command: >
+      postgres
+      -c tcp_keepalives_idle=10
+      -c tcp_keepalives_interval=5
+      -c tcp_keepalives_count=3
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./build/postgres/init.sql:/docker-entrypoint-initdb.d/10-provider-db.sql:ro
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scc -d scc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *go-service
+    build:
+      context: .
+      dockerfile: build/go.Dockerfile
+      args: { CMD: api }
+    environment:
+      DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *go-service
+    build:
+      context: .
+      dockerfile: build/go.Dockerfile
+      args: { CMD: worker }
+    environment:
+      DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
+      PROVIDER_BASE_URL: http://mock-provider:8090
+    depends_on:
+      postgres: { condition: service_healthy }
+      mock-provider: { condition: service_healthy }
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mock-provider:
+    <<: *go-service
+    build:
+      context: .
+      dockerfile: build/go.Dockerfile
+      args: { CMD: mockprovider }
+    environment:
+      PROVIDER_DATABASE_URL: postgres://scc:scc@postgres:5432/provider?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports:
+      - "8090:8090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: build/web.Dockerfile
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:

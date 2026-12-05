@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (build, vet, lint, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: make go-build
+      - name: Lint (go vet + golangci-lint)
+        run: make go-lint
+      - name: Test (-race)
+        run: make go-test
+      - name: Report packages without tests
+        run: make test-inventory
+
+  web:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        run: make web-install
+      - name: Lint (eslint + vue-tsc)
+        run: make web-lint
+      - name: Test (vitest)
+        run: make web-test
+      - name: Build
+        run: make web-build
+
+  compose:
+    name: Docker images and compose config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate docker-compose.yml
+        run: make compose-config
+      - name: Build all service images
+        run: make images

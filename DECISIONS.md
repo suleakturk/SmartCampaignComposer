@@ -1,0 +1,214 @@
+# DECISIONS
+
+Projedeki önemli teknik kararlar ve gerekçeleri. Ayrıntılı tasarım: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuçlar / kabul edilen riskler**
+
+| # | Karar | Durum |
+|---|---|---|
+| D-01 | Backend Go | Kabul |
+| D-02 | Kuyruk = PostgreSQL + `SKIP LOCKED`, Redis yok | Kabul |
+| D-03 | Segment = JSON AST + kendi SQL derleyicimiz | Kabul |
+| D-04 | Yapılandırılmış LLM çıktısı + backend doğrulama + onarım döngüsü | Kabul |
+| D-05 | Segment ve içerik için iki ayrı LLM çağrısı | Kabul |
+| D-06 | `LLM_PROVIDER` ile açık seçim, sessiz mock geçişi yok | Kabul |
+| D-07 | SMS tek segment: GSM-7 160 / UCS-2 70, render edilmiş içerik üzerinden | Kabul |
+| D-08 | Onayda değişmez snapshot (alıcı + kişiselleştirilmiş içerik) | Kabul (v2) |
+| D-09 | Consent üç noktada; gönderim öncesi kontrol `lease_token` korumalı tek tx | Kabul (v2) |
+| D-10 | Kanal başına ayrı advisory lock + lock sahibinde tek pacer (100/s, burst 1) | Kabul (v2) |
+| D-11 | Retry: toplam deneme sınırı 8 (429 dahil), `Retry-After` sınırı 300s, 30 dk deadline | Kabul (v2) |
+| D-12 | Idempotency: `deliveries.id` = key, provider kaydı kabul tx'inde kalıcı | Kabul (v2) |
+| D-13 | Readiness ile provider gönderim sağlığı ayrı | Kabul |
+| D-14 | Canlı güncellemeler SSE | Kabul |
+| D-15 | CI MVP'de, zamanlanmış gönderim dışında | Kabul |
+| D-16 | Adres uygunluğu: eksik/geçersiz adres ayrı sayılır, delivery oluşturulmaz | Kabul (v2) |
+| D-17 | `leased` ile `in_flight` ayrımı; deneme pre-send'de sayılır | Kabul (v2) |
+| D-18 | Kampanya iptali: bekleyenler anında iptal, uçuştakiler sonucunu yazar | Kabul (v2) |
+
+---
+
+## D-01 — Backend dili: Go
+
+- **Bağlam:** Sistemin zor kısımları eşzamanlı gönderim, hassas rate limit, SSE ve LLM stream'i.
+- **Alternatifler:** PHP/Laravel (hazır queue ve Horizon, hızlı CRUD).
+- **Gerekçe:** Goroutine, `context`, `x/time/rate` ve tek binary bu iş yüküne doğal olarak uyuyor. PHP-FPM ile uzun SSE bağlantıları ve global limiter ek altyapı ister.
+- **Sonuçlar:** CRUD tarafında daha fazla kod elle yazılacak.
+
+## D-02 — Kuyruk: PostgreSQL + `FOR UPDATE SKIP LOCKED`
+
+- **Bağlam:** Asenkron gönderim, retry, idempotency ve canlı durum gerekli. Ölçek birkaç bin alıcı ve 100/s/kanal.
+- **Alternatifler:**
+  - Redis + asynq: olgun bir altyapı, ama dual-write problemi ve ek servis getirir.
+  - RabbitMQ / NATS: aynı dual-write problemi.
+  - Outbox + broker: doğru çözüm, ama bu ölçek için fazla.
+- **Gerekçe:** Durum ve kuyruk aynı satırda durur. Onay ve delivery oluşturma tek transaction'dır. `UNIQUE` kısıtı idempotency katmanı olur. Dashboard aynı tablodan beslenir. Advisory lock da aynı DB'den gelir.
+- **Sonuçlar:** Yüksek hacimde DB yükü ve bloat oluşur, bu ölçekte sorun değil. MVP'de Redis yok.
+
+## D-03 — Segment: JSON AST + kendi SQL derleyicimiz
+
+- **Bağlam:** LLM çıktısı doğrudan SQL olarak çalıştırılamaz.
+- **Alternatifler:**
+  - LLM'in yazdığı SQL: yasak.
+  - Sabit segment şablonları: esnek değil.
+- **Gerekçe:** Alan ve operatörler whitelist ile sınırlı. Değerler `$n` parametresiyle geçer. Açıklama AST'den deterministik üretilir.
+- **Sonuçlar:** Desteklenmeyen kriterler `unsupported_criteria` alanında açıkça bildirilir.
+
+## D-04 — LLM çıktısı: tool use + şema + anlamsal doğrulama + onarım
+
+- **Bağlam:** Değerlendirmede LLM entegrasyonunun ağırlığı %25.
+- **Alternatifler:** Prompt'ta "JSON döndür" deyip parse etmek.
+- **Gerekçe:** Şema biçimi garanti eder, anlamı garanti etmez. Anlamsal kurallar kendi validator'ımızda. Onarım en fazla 2 tur, sonra insan düzeltir. Her çağrı `llm_calls` tablosuna yazılır.
+- **Sonuçlar:** Onarım turları ek gecikme ve token maliyeti getirir, metriklerle izlenir.
+
+## D-05 — İki ayrı LLM çağrısı
+
+- **Gerekçe:** UI akışına uyar, kitle sayısı önce görünür, hatalar izole kalır, içerik bağımsız stream edilir.
+- **Sonuçlar:** Brief iki kez gönderilir, token maliyeti biraz artar.
+
+## D-06 — LLM sağlayıcısı açık konfigürasyonla seçilir
+
+- **Karar:** `LLM_PROVIDER=mock|anthropic` zorunlu. `anthropic` seçiliyken key yoksa açık hata verilir ve süreç başlamaz.
+- **Alternatifler:** Key yoksa otomatik mock.
+- **Gerekçe:** Sessiz geçiş yanlış konfigürasyonu gizler. UI'da aktif sağlayıcı rozeti gösterilir.
+- **Sonuçlar:** `.env.example` içinde `LLM_PROVIDER=mock` yazılı. Testler her zaman mock kullanır.
+
+## D-07 — SMS tek segment, render edilmiş içerik üzerinden
+
+- **Karar:**
+  - Encoding GSM-7 ise sınır 160 birim (extension karakterleri 2 birim).
+  - GSM-7 dışında tek bir karakter bile varsa encoding UCS-2 olur ve sınır 70 birim.
+  - Hesap kişiselleştirme sonrası gerçek içerik üzerinden yapılır. National shift table kullanılmaz.
+- **Alternatifler:** Düz 160 karakter sınırı, çok segmentli SMS, Türkçe shift table.
+- **Gerekçe:** Gösterilen sınır gerçek maliyeti yansıtmalı. Encoding kişiye göre değişir ("Ayse" ve "Ayşe").
+- **Sonuçlar:** Şablonda en kötü durum tahmini, önizleme ve onayda kesin hesap yapılır. UI encoding, birim ve sınırı gösterir.
+
+## D-08 — Onayda değişmez snapshot
+
+- **Karar:** Onay transaction'ı her `eligible` alıcı için şunları `deliveries` satırına **kopyalar**: adres, render edilmiş konu/gövde, encoding/birim, kişiselleştirmede kullanılan değerler (`personalization`) ve `payload_hash`. Snapshot kolonları bir `BEFORE UPDATE` trigger'ıyla değişmez kılınır. Kampanyanın onaylanmış segment ve içerik tanımı da trigger ile kilitlenir. `ON DELETE RESTRICT` ve `REVOKE DELETE` silmeyi engeller. Worker gönderimde `users`'ı ve şablonları hiç okumaz.
+- **Bağlam:** Onaydan sonra kullanıcı verisi (isim, adres) ya da segment verisi (event'ler) değişebilir. Onaylanan şeyle gönderilen şey aynı olmalı.
+- **Alternatifler:**
+  - Gönderim anında render: değişen veri, onaylanmamış içeriğe yol açar.
+  - Sadece şablon versiyonunu saklamak: render girdisi (kullanıcı verisi) yine değişir.
+  - Ayrı `campaign_recipients` tablosu + gönderimde render: bir join ve bir render adımı daha, kazancı yok.
+- **Trigger kapsamı (v3):** Trigger **yalnızca açıkça listelenen payload kolonlarını** korur (`id, campaign_id, user_id, channel, recipient, subject, body, sms_encoding, sms_units, personalization, payload_hash, deadline_at, created_at`). Operasyonel kolonlar (`status, attempt_count, error_count, throttle_count, next_attempt_at, locked_*, lease_token, provider_message_id, final_reason, last_error*, sent_at, updated_at`) worker akışında serbestçe güncellenir. `internal/store/snapshot_trigger_test.go` (Faz 1) üç şeyi doğrular: tam bir worker yaşam döngüsünün trigger'a takılmadığını, her payload kolonunun reddedildiğini ve tablodaki her kolonun iki listeden tam birinde yer aldığını. Sonuncusu, yeni bir payload kolonunun korumasız kalmasını engeller.
+- **Gerekçe:** "İnsan neyi onayladıysa o gider" ilkesi kodla değil **veri modeliyle** garanti edilir. Trigger, uygulama hatalarına karşı son savunma hattıdır. Onay `{segment_version, content_version}` taşır (optimistic concurrency) ve çift onay idempotenttir.
+- **Sonuçlar / kabul edilen risk:** Onaydan sonra adresini değiştiren kullanıcıya mesaj eski adrese gider. Consent bilinçli olarak canlı okunan tek veridir. Satır başına içerik saklandığı için depolama artar, bu ölçekte önemsiz. Milyonlarca alıcıda materialization arka plan job'ına taşınmalı.
+
+## D-09 — Consent kontrolü üç noktada; gönderim öncesi kontrol tek transaction
+
+- **Karar:** Varsayılan "izin yok" (satır yoksa izin verilmemiş). Kontrol noktaları:
+  1. Önizleme: kanal bazında `no_consent` sayısı.
+  2. Onay: yalnızca `eligible` alıcılar için delivery.
+  3. Gönderimden hemen önce **pre-send transaction'ı**. Bu tx satırı `id + lease_token` ile `FOR UPDATE` kilitler ve aynı tx içinde kampanya durumunu ve güncel consent'i okur. Sonuca göre satırı `skipped`, `cancelled`, `failed` ya da `in_flight` yapar. Bütün yazımlar `lease_token` koşulludur. HTTP isteği yalnızca `in_flight` commit edildikten sonra yapılır. Ağ isteği boyunca DB transaction'ı açık tutulmaz.
+- **Alternatifler:**
+  - Sadece onayda kontrol: arada izni geri çekene mesaj gider.
+  - Consent kontrolü ile durum geçişini ayrı adımlarda yapmak: lease'i kaybetmiş bir worker başka worker'ın satırını `skipped` yapabilir.
+  - HTTP boyunca transaction açık tutmak: bağlantı tükenir, kilitler uzar.
+- **Gerekçe:** Lease kontrolü, kampanya durumu, consent ve durum geçişi atomik olur. Kontrol HTTP'ye mümkün olan en yakın noktada (pacer token'ından sonra) yapılır.
+- **Kabul edilen risk:** Pre-send `COMMIT` ile HTTP isteğinin başlaması arasındaki mikrosaniyelik pencerede yapılan consent iptali yakalanamaz. `skipped` olan satır da pacer token'ı harcar; bu küçük bir kapasite kaybıdır ve limiti asla aşmaz.
+
+## D-10 — Kanal başına advisory lock + lock sahibinde tek pacer
+
+- **Karar:**
+  - SMS ve e-posta için ayrı lock: `pg_try_advisory_lock(73501, 1)` ve `pg_try_advisory_lock(73501, 2)`.
+  - Lock, havuz dışı **ayrılmış bir bağlantıda** session-level alınır ve dispatcher yaşadığı sürece tutulur.
+  - Heartbeat: 2 saniyede bir `SELECT 1`, 1 saniye timeout. Heartbeat başarısız olursa dispatcher lock'ı kaybedilmiş sayar ve gönderimi hemen durdurur.
+  - Süreç çökerse bağlantı kapanır ve PostgreSQL lock'ı serbest bırakır. FIN'siz kopmalar sunucu TCP keepalive'ı ile yaklaşık 25 saniyede tespit edilir.
+  - Limiter (`rate.Every(10ms)`, burst 1) **lock alınınca oluşturulur, kaybedilince atılır**. Tek bir pacer goroutine'i sırayla semafor yeri bekler, token alır ve satırı sender'a verir. Sender'lar limiter'a dokunmaz. 429 geldiğinde limit yalnızca düşürülür.
+- **Alternatifler:**
+  - Tek lock ile iki kanal: kanallar birbirine bağlanır, biri diğerini bloklar.
+  - Havuz bağlantısında lock: bağlantı geri verilince lock beklenmedik şekilde kaybolur ya da sızar.
+  - Redis dağıtık limiter: MVP'de Redis yok.
+  - Her sender'ın `limiter.Wait` çağırması: doğru ama başlatma sırası belirsiz ve lock kaybında durdurmak zor.
+- **Gerekçe:** Kanal başına tek global limiter Redis olmadan elde edilir. Failover otomatiktir. Heartbeat süresi (en fazla ~3s) PostgreSQL'in oturumu düşürme süresinden (~25s) kısa olduğu için eski ve yeni sahip aynı anda gönderim yapmaz. Satır seviyesinde ayrıca `lease_token` fencing var.
+- **Sonuçlar:** Kanal başına kapasite tek bir process ile sınırlı (100/s için yeterli). Lock devrinde birkaç saniyelik gönderim boşluğu olur.
+
+## D-11 — Retry sınırları
+
+- **Karar:**
+  - `attempt_count`: 429 dahil bütün denemeler. **Kesin üst sınır 8**, DB'de `CHECK` ile de korunur.
+  - `throttle_count`: 429 alt sayacı, gözlem ve `final_reason` için.
+  - `error_count`: 5xx, timeout, bağlantı ve lease kaybı. Üst sınır 5.
+  - Backoff: full jitter, 1s taban, 60s tavan.
+  - 429 bekleme süresi `min(max(Retry-After, backoff), 300s)`.
+  - Her mesajın `deadline_at = approved_at + 30m` süresi vardır. Süre dolduğunda gönderilemeyen mesaj `status='failed'`, `final_reason='retry_deadline_exceeded'` olur. Bu nedenin uygulandığı üç yer: sonuç tx'i, pre-send tx'i ve 10 saniyede bir çalışan deadline sweeper. Sweeper hiç claim edilmeyen satırları da kapatır. Son hata (`last_error_code`) korunur.
+  - Dashboard'da `failed` sayısı `final_reason` kırılımıyla gösterilir. `retry_deadline_exceeded` ayrı etiket ve renkle sunulur, "hiç denenmedi" (`attempt_count = 0`) alt sayısı ve filtrelenmiş liste bağlantısıyla birlikte.
+  - `final_reason` kodları küçük harf snake_case'tir ve DB'de `CHECK` listesiyle sınırlıdır.
+  - İptal edilmiş kampanyanın mesajları için retry planlanmaz.
+- **Alternatifler:**
+  - 429'u toplam bütçe dışında tutmak: sonsuz döngü riski.
+  - `Retry-After`'a sınırsız uymak: mesaj saatler sonra gidebilir.
+  - Uzun `Retry-After`'da hemen fail etmek: kısa süreli yoğunlukta gereksiz kayıp.
+- **Gerekçe:** Her mesaj sonlu sayıda denemeyle ve sonlu bir sürede terminal duruma ulaşır. Pazarlama mesajının geç gitmesi gitmemesinden kötü olabilir (ör. biten indirim).
+- **Sonuçlar:** Sınırlar config ile ayarlanabilir. `Retry-After` sınırının aşıldığı metrikle görünür olur.
+
+## D-12 — Idempotency: delivery kimliği = key, provider kaydı kabul tx'inde
+
+- **Karar:** `deliveries.id` her denemede değiştirilmeden `Idempotency-Key` olarak gönderilir. Payload snapshot'tan geldiği için her denemede aynıdır. Mock provider idempotency kaydını, mesajı **kabul ettiği transaction'ın içinde** `INSERT ... ON CONFLICT DO NOTHING` ile yazar. Yalnızca nihai sonuçlar kaydedilir (200 kabul, 400 kalıcı ret). Tekrar istek kaydedilen ilk yanıtı birebir ve `Idempotent-Replay: true` ile döner. Aynı key ile farklı payload gelirse 422 döner. Eşzamanlı aynı key, unique index beklemesiyle sıraya girer, ayrı bir "processing" durumu yoktur. Ön-kabul hataları (429, 5xx) kaydedilmez, çünkü "işlenmedi" anlamına gelirler.
+- **Alternatifler:**
+  - Kaydı kabulden sonra ayrı yazmak: arada çökme olursa duplicate.
+  - In-memory dedup: provider yeniden başlayınca kaybolur.
+  - Geçici hataları da kaydetmek: retry'lar sonsuza kadar aynı 5xx'i alır.
+  - At-most-once: mesaj kaybı.
+- **Gerekçe:** At-least-once deneme ve idempotent alıcı birleşince fiilen tek gönderim elde edilir. Kabul ile kayıt aynı commit'te olduğu için arada tutarsız bir durum oluşamaz.
+- **Doğrulama:** `tests/e2e/ack_loss_test.go` (ARCHITECTURE §7.8): kabul edildikten sonra yanıtı kaybolan istek, ardından worker'ın çöktüğü lease devri, eşzamanlı aynı key ve 2.000 mesajlık chaos koşusu. Hepsinde provider'da key başına tek kabul olduğu assert edilir.
+- **Sınır:** Garanti provider'ın idempotency desteğine dayanır. Desteklemeyen provider için kanal bazında at-most-once modu gerekir (MVP dışı).
+
+## D-13 — Readiness ile gönderim sağlığı ayrı
+
+- **Karar:**
+  - `/healthz`: liveness.
+  - `/readyz` (api): DB, migration ve LLM konfigürasyonu. Provider'a bakılmaz.
+  - `/readyz` (worker): DB ve dispatcher döngüleri.
+  - `/api/v1/health/delivery`: gerçek denemelerden kanal sağlığı ve lock sahibi.
+- **Gerekçe:** Provider çökmesi API'yi trafikten çıkarmamalı. Sentetik istek atılmaz, rate limit bütçesi tüketilmez.
+
+## D-14 — SSE
+
+- **Gerekçe:** Akış tek yönlü, düz HTTP üzerinden çalışır, LLM stream'i ve dashboard aynı mekanizmayı kullanır. İçerik üretimi POST olduğu için `fetch` + `ReadableStream` kullanılır.
+
+## D-15 — Kapsam
+
+- **Karar:** CI (GitHub Actions) MVP'de ve Faz 0'dan itibaren gerçek kontrolleri çalıştırıyor:
+  - Go: `go build`, `go vet`, `golangci-lint`, `go test -race`.
+  - Frontend: `npm ci`, `eslint`, `vue-tsc`, `vitest run`, `vite build`.
+  - `docker compose config` ve image build'leri.
+
+  Testi olmayan paketler CI özetinde açıkça "test yok" olarak listelenir. Kapsamı şişirmek için boş testler yazılmaz.
+
+  Zamanlanmış gönderim, A/B varyantları ve dile göre içerik kapsam dışında.
+- **Yerel araç zinciri:** `make` hedefleri yerel `go` veya uygun `node` sürümü yoksa aynı sürümlü Docker image'larına düşer. Değerlendirici yalnızca Docker ile `make test` çalıştırabilir.
+
+## D-16 — Adres uygunluğu
+
+- **Karar:** Segmente uyan her kullanıcı, her kanal için tam olarak bir kovaya düşer. Kontrol sırası: `no_consent` → `missing_address` (NULL/boş) → `invalid_address` (E.164 veya e-posta biçimi geçersiz) → `eligible`. Önizleme ve onay aynı sınıflandırma kodunu kullanır. Delivery yalnızca `eligible` için oluşturulur ve kova sayıları `campaigns.audience_breakdown` içinde saklanır.
+- **Alternatifler:** Adresi eksik olanlara delivery oluşturup provider'ın 400 dönmesini beklemek. Gereksiz trafik ve bozuk metrikler üretir.
+- **Gerekçe:** Pazarlamacı kitlenin neden küçüldüğünü görmeli: izin eksikliği ile veri kalitesi sorunu farklı aksiyonlar gerektirir.
+- **Sonuçlar:** Seed bilinçli olarak eksik ve hatalı adresler üretir.
+
+## D-17 — `leased` ile `in_flight` ayrımı
+
+- **Karar:** Claim satırı `leased` yapar. Pre-send transaction'ı satırı `in_flight` yapıp `attempt_count`'u artırır ve commit eder. **`attempt_count`'un tanımı "provider'a gönderim için başlatılmış deneme" sayısıdır**, provider'a ulaşmış istek sayısı değildir. Lease'i dolan bir `leased` satır sayaç tüketmeden tekrar claim edilir. Lease'i dolan bir `in_flight` satır belirsiz bir deneme sayılır (`error_count++`, deneme kaydı `lease_expired`) ve aynı key ile tekrar denenir.
+- **Sınır (açıkça kabul edilen):** Pre-send commit'inden sonra ve HTTP isteğinden önce worker çökerse sayaç artmış olur, ama istek provider'a hiç ulaşmamıştır. Sistem "provider'a ulaşmayan istek sayaç tüketmez" **iddiasında bulunmaz**. Bağlantı kurulamayan istekler de sayaç tüketir. Verilen garanti şudur: pre-send commit'inden önce sayaç tüketilmez ve sayaç gerçek istek sayısının altına hiç düşmez (`provider_requests ≤ attempt_count`). Bu sayede üst sınır güvenli tarafta kalır.
+- **Alternatifler:**
+  - Sayacı HTTP yanıtından sonra artırmak: çökme durumunda gerçek istekler sayılmaz, üst sınır aşılabilir.
+  - Sayacı claim'de artırmak: lock kaybı ve shutdown hiç başlatılmamış denemeleri cezalandırır.
+- **Gerekçe:** Garanti yönü güvenli taraf olarak seçildi: fazla saymak yalnızca nadir bir çökme durumunda bir deneme hakkı kaybettirir. Eksik saymak ise üst sınırın delinmesine yol açar.
+
+## D-18 — Kampanya iptali
+
+- **Karar:** İptal tek transaction'dır. Kampanya `cancelled` olur, `pending`, `retry_scheduled` ve `leased` satırlar `cancelled` olur (`lease_token` sıfırlanır). Uçuştaki (`in_flight`) istekler gerçek sonucu yazar, ama retry planlanmaz. Worker'ı ölmüş `in_flight` satırlar `CANCELLED_OUTCOME_UNKNOWN` olarak kapatılır ve ayrıca raporlanır.
+- **Alternatifler:**
+  - Uçuştaki istekleri iptal etmek: mümkün değil, istek zaten yolda.
+  - Belirsiz satırları iptalden sonra aynı key ile tekrar denemek: daha önce gitmemişse iptalden sonra gönderim olur, bu yüzden reddedildi.
+- **Gerekçe:** İptalden sonra **yeni** gönderim başlamaz. Zaten yolda olanların sonucu dürüstçe raporlanır.
+
+---
+
+## Açık sorular / sonraya bırakılanlar
+
+- Duraklat/devam ettir, başarısızları elle yeniden gönderme.
+- Teslimat webhook'ları (`delivered`/`bounced`).
+- Büyük kitlelerde onayın arka plan job'ına taşınması (`approving` durumu).
+- Sessiz saatler, İYS gibi mevzuat kontrolleri.
+- Idempotency desteği olmayan provider'lar için at-most-once modu.
