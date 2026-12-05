@@ -4,7 +4,9 @@
 > It **summarises and points to** the authoritative documents; it does not replace them and introduces no new decisions.
 > If anything here disagrees with [`ARCHITECTURE.md`](ARCHITECTURE.md), [`../DECISIONS.md`](../DECISIONS.md) or [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md), those files win.
 >
-> Snapshot taken: 2026-12-05, after commit `912642b`. Phases 0 and 1 are done and committed. Phase 2 was implemented afterwards in the working tree (**not committed yet**, awaiting the user's approval; see §6 "Phase 2"). Sections 7–8 still describe the state before Phase 2.
+> Snapshot taken: 2026-12-05, after commit `912642b`; status wording refreshed after commit `0dfe0d8`. Phases 0, 1 and 2 are done and committed (Phase 2 in `0dfe0d8`). The next phase is Phase 3.
+>
+> **Where to look for what:** working rules for Claude Code are in [`../CLAUDE.md`](../CLAUDE.md); the current status (done, test results, open items, technical debt, next phase, last commit) is in [`PROGRESS.md`](PROGRESS.md) and is authoritative over this file. This file stays as the hand-over summary of the case, the stack and the architecture; its §7 and §8 are kept as the record of the state when they were written.
 
 ---
 
@@ -117,8 +119,10 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
 | File | Language | Contents |
 |---|---|---|
 | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) | Turkish | Architecture **v3**: scope, components, directory layout, configuration table, full data model with SQL, snapshot immutability (§4.5), state machines, approval transaction (§6), delivery pipeline (§7.1 advisory lock, §7.2 pacer, §7.3 claim and `attempt_count` semantics, §7.4 pre-send transaction, §7.5 result transaction, §7.6 cancel, §7.7 retry, §7.7.1 deadline, §7.8 provider idempotency and the ack-loss test flow), LLM layer (§8), SMS encoding (§9), API draft (§10), frontend flow (§11), test strategy and commands (§12). |
-| [`DECISIONS.md`](../DECISIONS.md) | Turkish | Decision records D-01…D-18 (context, alternatives, rationale, consequences) and the list of open questions. |
+| [`DECISIONS.md`](../DECISIONS.md) | Turkish | Decision records D-01…D-19 (context, alternatives, rationale, consequences) and the list of open questions. |
 | [`docs/DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) | Turkish | Phases 0–9 with status, file/responsibility boundaries and the verification tests for each phase, plus the "test coverage honesty" rules. |
+| [`CLAUDE.md`](../CLAUDE.md) | English | Instructions Claude Code reads first: working rules, reading order, language and git rules. |
+| [`docs/PROGRESS.md`](PROGRESS.md) | English | Current status: completed phases, test results, open items, technical debt, next phase, last commit. Authoritative for status. |
 | `docs/PROJECT_CONTEXT.md` | English | This hand-over summary. |
 | `README.md` | — | **Does not exist yet** (Phase 9). |
 | `ai-sessions/` | — | **Does not exist yet.** The case requires exports of all Claude sessions, with API keys and personal data removed. |
@@ -174,7 +178,7 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
   - The tests caught a real bug: CHECK constraints let NULL values pass. It was fixed with `coalesce(..., false)` and new negative tests.
   - `docker compose up --build --wait`: `migrate` and `seed` exited 0 and every service was healthy. Re-running the seed left the data untouched.
 
-### Phase 2 — pure domain logic (implemented, uncommitted)
+### Phase 2 — pure domain logic (commit `0dfe0d8`)
 - **`internal/segment`:** JSON AST (`and`/`or` groups; `city`, `language`, `cart_add`, `purchase`, `page_view` conditions), strict `Parse`, `Validate` (reports all issues with JSON paths and stable codes), `ValidateProposal` (`unsupported_criteria`), `Compile` to parameterised SQL over alias `u` (takes `Now` as a parameter, re-validates structure, never accepts an invalid AST), deterministic Turkish `Explain`. Schema: ARCHITECTURE §8.
 - **`internal/content`:** `{{variable}}` parser (whitelist `first_name`, `last_name`, `city`), `Render` (single pass, values never re-parsed, control characters replaced), GSM-7/UCS-2 `Measure`, template validation with error vs warning severity, exact validation of rendered text. SMS typographic-punctuation warning (`’ “ ” – — …`, NBSP; names each character; only when it is the sole reason for UCS-2). `brief.go`: URL check (scheme/`www` links always, bare domains only for a listed set of endings, e-mail addresses are not links, a host-only brief link allows any path on that host, a brief link with a path allows exactly that path plus query/fragment) and coupon check (explicit "kupon/kod/code: X" after a closed marker list must be in the brief as a whole code = error; letter+digit look-alikes = warning; `100TL`, `50GB`, `A101` are ignored). Limits are listed in ARCHITECTURE §8.
 - **`internal/audience`:** the bucket rule as one SQL expression; `Preview` (counts + reachable-any) and `Recipients` (eligible users, trimmed addresses) share it; `Classify` is the Go reference used by tests. `TestRecipientsRenderValidate_OnSeedData` runs Recipients → Render → ValidateRenderedSMS on the seed; it is **not** the Phase 6 approval flow. Phase 6 must run the exact per-recipient check on its own recipients inside the approval transaction.
@@ -189,7 +193,9 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
 
 ---
 
-## 7. Repository state (as observed on 2026-12-05)
+## 7. Repository state (as observed on 2026-12-05, after Phase 1)
+
+> Historical record of the state when this section was written. For the current state (four commits, last commit `0dfe0d8`) see [`PROGRESS.md`](PROGRESS.md).
 
 | Item | Value |
 |---|---|
@@ -198,14 +204,14 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
 | Upstream | `main` tracks `origin/main`. The local `origin/main` ref points to `912642b`, so the branch was up to date with the last known remote state. The remote was **not** fetched to re-verify. |
 | Commits | `cf2888d` chore: bootstrap project skeleton, toolchain and CI (phase 0). `912642b` feat: add database schema and seed infrastructure. |
 | Git identity | `user.name` = Şule Aktürk; `user.email` is configured locally (deliberately not copied into this file). The user verified their identity themselves. |
-| Working tree | Clean before this file was created. `docs/PROJECT_CONTEXT.md` itself is new and **not committed**. |
+| Working tree | Clean before this file was created. `docs/PROJECT_CONTEXT.md` itself was new and not yet committed at that time (it was committed afterwards as `4b036c4`). |
 | GitHub Actions | **Unknown.** Whether CI has run on GitHub after the push, and with what result, has not been checked. |
 
 ---
 
-## 8. Next step — Phase 2 (pure domain logic)
+## 8. Phase 2 brief (completed in commit `0dfe0d8`)
 
-> Note: Phase 1 is already complete and committed (`912642b`). The next phase is **Phase 2**. It must not start until the user approves it.
+> Historical: this was the hand-over brief for Phase 2, which is now done. The next phase is **Phase 3** (mock provider); see [`PROGRESS.md`](PROGRESS.md) and [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md). It must not start until the user approves it. The "Know before starting" notes below were all addressed in Phase 2 (trim equivalence via `contact.TrimCutset`, the real GSM-7 encoder in `internal/content`, the audience integration tests).
 
 **Scope** (from `DEVELOPMENT_PLAN.md`):
 - **`internal/segment`:** segment AST types; validator (field whitelist, operator ↔ field type, `within_days` 1–365, city exists in `cities`, depth ≤4, ≤12 conditions, `unsupported_criteria`); compiler to **parameterised** SQL; deterministic human-readable explanation (ARCHITECTURE §4.2, §8; D-03).
