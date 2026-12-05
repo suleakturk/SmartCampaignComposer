@@ -84,7 +84,7 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 
 ## D-08 — Onayda değişmez snapshot
 
-- **Karar:** Onay transaction'ı her `eligible` alıcı için şunları `deliveries` satırına **kopyalar**: adres, render edilmiş konu/gövde, encoding/birim, kişiselleştirmede kullanılan değerler (`personalization`) ve `payload_hash`. Snapshot kolonları bir `BEFORE UPDATE` trigger'ıyla değişmez kılınır. Kampanyanın onaylanmış segment ve içerik tanımı da trigger ile kilitlenir. `ON DELETE RESTRICT` ve `REVOKE DELETE` silmeyi engeller. Worker gönderimde `users`'ı ve şablonları hiç okumaz.
+- **Karar:** Onay transaction'ı her `eligible` alıcı için şunları `deliveries` satırına **kopyalar**: adres, render edilmiş konu/gövde, encoding/birim, kişiselleştirmede kullanılan değerler (`personalization`) ve `payload_hash`. Snapshot kolonları bir `BEFORE UPDATE` trigger'ıyla değişmez kılınır. Kampanyanın onaylanmış segment ve içerik tanımı da trigger ile kilitlenir. `ON DELETE RESTRICT` ve bir `BEFORE DELETE` trigger'ı silmeyi engeller (tek DB rolü kullanıldığı için `REVOKE DELETE` yerine trigger; bkz. ARCHITECTURE §4.5). Worker gönderimde `users`'ı ve şablonları hiç okumaz.
 - **Bağlam:** Onaydan sonra kullanıcı verisi (isim, adres) ya da segment verisi (event'ler) değişebilir. Onaylanan şeyle gönderilen şey aynı olmalı.
 - **Alternatifler:**
   - Gönderim anında render: değişen veri, onaylanmamış içeriğe yol açar.
@@ -177,7 +177,7 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
   Testi olmayan paketler CI özetinde açıkça "test yok" olarak listelenir. Kapsamı şişirmek için boş testler yazılmaz.
 
   Zamanlanmış gönderim, A/B varyantları ve dile göre içerik kapsam dışında.
-- **Yerel araç zinciri:** `make` hedefleri yerel `go` veya uygun `node` sürümü yoksa aynı sürümlü Docker image'larına düşer. Değerlendirici yalnızca Docker ile `make test` çalıştırabilir.
+- **Yerel araç zinciri:** `make` hedefleri yerel `go` veya uygun `node` sürümü yoksa aynı sürümlü Docker image'larına düşer. Değerlendirici yalnızca Docker ile `make test` çalıştırabilir. `make test` entegrasyon testlerini de içerir; compose Postgres'ini kendisi başlatır.
 
 ## D-16 — Adres uygunluğu
 

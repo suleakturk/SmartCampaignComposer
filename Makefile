@@ -20,10 +20,19 @@ ROOT := $(CURDIR)
 # ── Toolchain selection ────────────────────────────────────────────────────────
 DOCKER_RUN := docker run --rm -v "$(ROOT)":/src -w /src
 
+# Integration tests create throwaway databases on the compose Postgres server.
+COMPOSE_NETWORK    := smartcampaigncomposer_default
+POSTGRES_HOST_PORT ?= 5432
+
 ifneq ($(shell command -v go 2>/dev/null),)
   GO := go
+  TEST_DATABASE_URL ?= postgres://scc:scc@localhost:$(POSTGRES_HOST_PORT)/postgres?sslmode=disable
+  GO_INTEGRATION := TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go
 else
-  GO := $(DOCKER_RUN) -v scc-gomod:/go/pkg/mod -v scc-gobuild:/root/.cache/go-build $(GO_IMAGE) go
+  GO_DOCKER := $(DOCKER_RUN) -v scc-gomod:/go/pkg/mod -v scc-gobuild:/root/.cache/go-build
+  GO := $(GO_DOCKER) $(GO_IMAGE) go
+  TEST_DATABASE_URL ?= postgres://scc:scc@postgres:5432/postgres?sslmode=disable
+  GO_INTEGRATION := $(GO_DOCKER) --network $(COMPOSE_NETWORK) -e TEST_DATABASE_URL='$(TEST_DATABASE_URL)' $(GO_IMAGE) go
 endif
 
 ifneq ($(shell command -v golangci-lint 2>/dev/null),)
@@ -56,29 +65,35 @@ toolchain: ## Show which toolchain (local or Docker) each tool uses
 # ── Aggregate targets ──────────────────────────────────────────────────────────
 .PHONY: build test lint check
 build: go-build web-build ## Build Go binaries and the frontend
-test: go-test web-test ## Run all tests (Go with -race, frontend with Vitest)
+test: test-integration web-test ## Run all tests: Go unit + integration (-race, needs Docker) and frontend
 lint: go-lint web-lint ## Run all linters and type checks
 check: lint build test compose-config test-inventory ## Everything CI runs
 
 # ── Go ─────────────────────────────────────────────────────────────────────────
-.PHONY: go-build go-vet go-lint go-test go-fmt test-inventory
+.PHONY: go-build go-vet go-lint go-test test-integration db-up go-fmt test-inventory
 go-build: ## go build ./...
 	$(GO) build ./...
 
-go-vet: ## go vet ./...
-	$(GO) vet ./...
+go-vet: ## go vet ./... (including integration-tagged files)
+	$(GO) vet -tags integration ./...
 
 go-lint: go-vet ## golangci-lint run
 	$(GOLANGCI_LINT) run ./...
 
-go-test: ## go test -race ./...
+go-test: ## Go unit tests only (no database), with -race
 	$(GO) test -race -count=1 ./...
+
+db-up: ## Start the compose Postgres and wait until it is healthy
+	docker compose up -d --wait postgres
+
+test-integration: db-up ## Go unit + integration tests against the compose Postgres, with -race
+	$(GO_INTEGRATION) test -race -count=1 -tags integration ./...
 
 go-fmt: ## gofmt -w on all Go files
 	$(GO) fmt ./...
 
-test-inventory: ## List Go packages that have no tests yet
-	@$(GO) list -f '{{if and (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... \
+test-inventory: ## List Go packages that have no tests yet (unit or integration)
+	@$(GO) list -tags integration -f '{{if and (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... \
 		| sed '/^$$/d' | scripts/test-inventory.sh
 
 # ── Frontend ───────────────────────────────────────────────────────────────────

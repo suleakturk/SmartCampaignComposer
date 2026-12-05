@@ -2,6 +2,8 @@
 # Works without a .env file (LLM_PROVIDER defaults to mock); copy .env.example
 # to .env to override settings.
 
+name: smartcampaigncomposer
+
 x-go-service: &go-service
   restart: unless-stopped
   env_file:
@@ -31,6 +33,31 @@ services:
       timeout: 3s
       retries: 30
 
+  # One-shot jobs: apply migrations to both databases, then load the seed.
+  # The seed is skipped when users already exist (docker compose down -v resets).
+  migrate:
+    build:
+      context: .
+      dockerfile: build/go.Dockerfile
+      args: { CMD: migrate }
+    environment:
+      DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
+      PROVIDER_DATABASE_URL: postgres://scc:scc@postgres:5432/provider?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  seed:
+    build:
+      context: .
+      dockerfile: build/go.Dockerfile
+      args: { CMD: seed }
+    environment:
+      DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: "no"
+
   api:
     <<: *go-service
     build:
@@ -42,7 +69,7 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
-      postgres: { condition: service_healthy }
+      seed: { condition: service_completed_successfully }
     ports:
       - "8080:8080"
     healthcheck:
@@ -61,7 +88,7 @@ services:
       DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
       PROVIDER_BASE_URL: http://mock-provider:8090
     depends_on:
-      postgres: { condition: service_healthy }
+      seed: { condition: service_completed_successfully }
       mock-provider: { condition: service_healthy }
     ports:
       - "8081:8081"
@@ -80,7 +107,7 @@ services:
     environment:
       PROVIDER_DATABASE_URL: postgres://scc:scc@postgres:5432/provider?sslmode=disable
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     ports:
       - "8090:8090"
     healthcheck:

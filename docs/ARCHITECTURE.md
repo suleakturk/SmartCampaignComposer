@@ -57,9 +57,12 @@ Pazarlamacı doğal dilde bir kampanya isteği (brief) yazar. Sistem:
 ### Dizin yapısı
 
 ```
-cmd/            api/ worker/ mockprovider/ seed/
+cmd/            api/ worker/ mockprovider/ migrate/ seed/
 internal/
   config/       env okuma + fail-fast doğrulama
+  contact/      telefon/e-posta geçerlilik desenleri (Go ve SQL'de aynı regex)
+  seed/         deterministik sahte veri üretimi ve yükleme
+  testutil/pgtest/  entegrasyon testleri için test başına izole, migrate edilmiş DB
   llm/          Provider interface, anthropic/, mock/, prompt'lar, tool şemaları, onarım döngüsü
   segment/      AST tipleri, validator, SQL derleyici, açıklama üretici
   audience/     uygunluk (consent/adres) sorgusu, önizleme sayıları
@@ -264,7 +267,7 @@ Amaç: onaylanan alıcılar ve kişiselleştirilmiş içerik, kullanıcı ya da 
      3. Payload kolonunu kendi değerine eşitleyen `UPDATE` (değişiklik yok) hata vermez.
      4. Kolon kapsama kontrolü: tablodaki her kolon "payload" ya da "operasyonel" listelerinden tam olarak birinde olmalı. Listelenmemiş bir kolon testi düşürür.
 3. **Kampanyanın onaylanmış tanımı da dondurulur.** `campaigns` üzerindeki trigger, `approved_at IS NOT NULL` olduktan sonra `segment`, `sms_body`, `email_subject`, `email_body`, `channels` ve `*_version` kolonlarının değişmesini engeller. API de 409 döner, trigger ikinci savunma hattıdır.
-4. **Silme koruması.** `ON DELETE RESTRICT` sayesinde delivery'si olan kullanıcı veya kampanya silinemez. Delivery tablosunda `DELETE` uygulama rolünden kaldırılır (`REVOKE DELETE`).
+4. **Silme koruması.** `ON DELETE RESTRICT` sayesinde delivery'si olan kullanıcı veya kampanya silinemez. `deliveries` üzerindeki `BEFORE DELETE` trigger'ı (`deliveries_forbid_delete`) satır silmeyi reddeder. `REVOKE DELETE` yerine trigger seçildi, çünkü uygulama ve migration tek bir DB rolü kullanıyor ve tablo sahibi yetkiyi kendine geri verebilir; trigger rolden bağımsızdır. Seed'in `-reset` seçeneği ve testler `TRUNCATE` kullanır (satır trigger'larını tetiklemez).
 5. **Bütünlük kontrolü.** `payload_hash` onayda hesaplanır, provider'a gönderilen payload ile birlikte idempotency doğrulamasında kullanılır (bkz. 7.8). Test, snapshot'tan yeniden hesaplanan hash'in eşleştiğini doğrular.
 6. **Doğrulanan = gönderilen.** Limit kontrolü (§9) `deliveries.body`'ye yazılan metin üzerinde yapılır. Gönderim sırasında yeniden render edilmez.
 
@@ -703,8 +706,9 @@ Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" 
 | Frontend | Vitest: birim sayacı, kova tablosu, SSE store'u, onay akışı, başarısızlık nedeni kırılımı |
 
 **Komutlar:**
-- `make test`: Go testleri (`-race`) ve frontend testleri.
-- `make test-integration`: Postgres gerektiren testler (Faz 1'den itibaren).
+- `make test`: Go unit + entegrasyon testleri (`-race`, compose Postgres'i otomatik başlatır) ve frontend testleri.
+- `make go-test`: yalnızca Go unit testleri (DB gerekmez).
+- `make test-integration`: Go unit + `integration` build tag'li testler. Her test `TEST_DATABASE_URL` sunucusunda kendine ait, migrate edilmiş geçici bir veritabanı açar ve test bitince siler. Değişken yoksa testler **atlanmaz, başarısız olur**.
 - `make lint`: `golangci-lint` + `eslint` + `vue-tsc`.
 
 **CI** (GitHub Actions) Faz 0'dan itibaren şu adımları **gerçekten** çalıştırır:
@@ -713,3 +717,7 @@ Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" 
 - Compose dosyası doğrulaması ve Docker image build'leri.
 
 Henüz testi olmayan paketler `go test` çıktısında `[no test files]` olarak görünür ve CI özetinde **"test yok"** diye listelenir. Boş veya içeriksiz testlerle kapsam varmış gibi gösterilmez. Hangi alanın hangi fazda test kazanacağı [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)'de yazılıdır.
+
+### CHECK kısıtlarında NULL tuzağı
+
+SQL `CHECK` kısıtı, ifadesi `NULL` (bilinmiyor) olduğunda **geçer**. Faz 1 testleri bunu iki yerde yakaladı: `final_reason` NULL olan bir `failed` satırı ve `sms_encoding` NULL olan bir SMS kabul ediliyordu. NULL olabilen kolonlara bakan kısıtlar `coalesce(<ifade>, false)` ile yazılır ve her kısıt için NULL vakasını içeren bir negatif test bulunur (`internal/store/constraints_integration_test.go`).

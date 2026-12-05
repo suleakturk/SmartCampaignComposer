@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   go:
-    name: Go (build, vet, lint, test)
+    name: Go (build, vet, lint, unit + integration tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,8 +25,8 @@ jobs:
         run: make go-build
       - name: Lint (go vet + golangci-lint)
         run: make go-lint
-      - name: Test (-race)
-        run: make go-test
+      - name: Test (-race; unit + integration against compose Postgres)
+        run: make test-integration
       - name: Report packages without tests
         run: make test-inventory
 
