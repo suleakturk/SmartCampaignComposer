@@ -2,18 +2,18 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after commit `1f8b67d`. **Phase 6 is done and verified locally (`make check` exit 0, 305/586 tests, 0 failures, 0 skips); it is not committed yet. Phase 7 has not started.**
+Last updated: 2026-12-06, after commit `2a1c6c5`. **Phase 6 is done, committed and pushed; Phase 7 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `1f8b67d` "docs: record phase 5 commit in progress" (code: `1b6289e`, Phase 5) |
-| Working tree | **Phase 6 is uncommitted**: not committed, not pushed (modified: `cmd/api`, `cmd/worker`, `config`, `dispatch`, `docker-compose.yml`, `go.mod`, `go.sum`, this file, `docs/*`, `DECISIONS.md`; new: `internal/campaign`, `internal/httpapi`, `internal/health`, `internal/store/version*.go`) |
-| Remote `origin/main` | `git push` of `1b6289e` succeeded (`d62066d..1b6289e`). The push of `1f8b67d` (this file's Phase 5 update) is also on `origin/main` (see GitHub Actions) |
+| Last commit | `2a1c6c5` "feat: implement campaign API and approval workflow" (Phase 6) |
+| Working tree | Clean after `2a1c6c5` (only this status update since) |
+| Remote `origin/main` | `origin/main` is at `2a1c6c5` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 6 commit is pushed |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
-| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at |
+| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed.** On 2026-12-06 the GitHub API answered `Not Found` for the repository's workflow runs (the repository is probably no longer public), so CI status for `2a1c6c5` is unknown |
 
 Commits so far:
 
@@ -29,6 +29,8 @@ Commits so far:
 | `0ad0d60` | Phase 4: delivery core, including the review fixes (24 files: 5 modified, 19 new) |
 | `d62066d` | `docs/PROGRESS.md`: Phase 4 commit recorded |
 | `1b6289e` | Phase 5: LLM layer (19 files: 6 modified, 13 new in `internal/llm`) |
+| `1f8b67d` | `docs/PROGRESS.md`: Phase 5 commit recorded |
+| `2a1c6c5` | Phase 6: campaign service, API, health and metrics (35 files: 14 modified, 21 new) |
 
 ## Phase status
 
@@ -40,7 +42,7 @@ Commits so far:
 | 3. Mock provider | Done, reviewed by the user | `a9e806a` |
 | 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
 | 5. LLM layer | Done | `1b6289e` |
-| 6. Campaign service and API | Implemented, tested locally, **not committed** | not committed |
+| 6. Campaign service and API | Done | `2a1c6c5` |
 | 7. End-to-end reliability | Not started | |
 | 8. Frontend | Not started | |
 | 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
@@ -106,7 +108,7 @@ Commits so far:
 
 ## Test results
 
-Final run on 2026-12-06 against the uncommitted Phase 6 tree (after the row-lock test and the `approve.go` comment):
+Final run on 2026-12-06 against the Phase 6 tree later committed as `2a1c6c5` (after the row-lock test and the `approve.go` comment):
 
 | Command | Result |
 |---|---|
@@ -249,4 +251,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope from the Phase 7 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `tests/e2e`. Ack loss, worker crash, concurrent keys, bulk chaos (no duplicates, `provider_requests <= attempt_count`), and at most 100 requests per second per channel seen at the provider.
 
-Phase 6 is not committed yet; the user commits it. Do not start Phase 7 until the user explicitly approves it.
+Phase 6 is committed and pushed (`2a1c6c5`); do not start Phase 7 until the user explicitly approves it.
