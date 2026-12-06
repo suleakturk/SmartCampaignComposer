@@ -68,6 +68,10 @@ services:
       DATABASE_URL: postgres://scc:scc@postgres:5432/scc?sslmode=disable
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-60s}
+      LLM_MAX_REPAIR_ATTEMPTS: ${LLM_MAX_REPAIR_ATTEMPTS:-2}
+      DELIVERY_DEADLINE: ${DELIVERY_DEADLINE:-30m}
     depends_on:
       seed: { condition: service_completed_successfully }
     ports:

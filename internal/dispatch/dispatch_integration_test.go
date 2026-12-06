@@ -799,3 +799,68 @@ func TestDispatch_CancellationStopsUnstartedAndClosesAnUnansweredRequestAsUnknow
 	}
 	e.checkAccounting()
 }
+
+// ── observer ─────────────────────────────────────────────────────────────────
+
+type obsRec struct {
+	mu       sync.Mutex
+	ticks    int
+	held     []bool
+	rates    []float64
+	attempts map[string]int
+	clamped  int
+}
+
+func (o *obsRec) Tick(string) { o.mu.Lock(); o.ticks++; o.mu.Unlock() }
+func (o *obsRec) LockHeld(_ string, h bool) {
+	o.mu.Lock()
+	o.held = append(o.held, h)
+	o.mu.Unlock()
+}
+func (o *obsRec) LimiterRate(_ string, r float64) {
+	o.mu.Lock()
+	o.rates = append(o.rates, r)
+	o.mu.Unlock()
+}
+func (o *obsRec) Attempt(_, class string, latency time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.attempts == nil {
+		o.attempts = map[string]int{}
+	}
+	if latency < 0 {
+		class = "negative-latency"
+	}
+	o.attempts[class]++
+}
+func (o *obsRec) RetryAfterClamped(string) { o.mu.Lock(); o.clamped++; o.mu.Unlock() }
+
+func TestDispatch_ObserverSeesTicksLockThrottlingAndAttempts(t *testing.T) {
+	e := newEnv(t, nil)
+	e.addRule(`{"match":{"nth_request_for_key":1},"action":"throttle_429"}`)
+	dt.Bulk(t, e.pool, e.campaign, "sms", 3)
+	obs := &obsRec{}
+	stop := e.start(e.dispatcher("w1", "sms", func(c *dispatch.Config) { c.Observer = obs }))
+	waitFor(t, 15*time.Second, "all sent", func() bool {
+		return e.count(`SELECT count(*) FROM deliveries WHERE status = 'sent'`) == 3
+	})
+	stop()
+
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if obs.ticks == 0 {
+		t.Error("no Tick: the readiness probe would see a dead loop")
+	}
+	if len(obs.held) < 2 || !obs.held[0] || obs.held[len(obs.held)-1] {
+		t.Errorf("LockHeld = %v, want true first and false after shutdown", obs.held)
+	}
+	if len(obs.rates) == 0 {
+		t.Error("no LimiterRate reported")
+	}
+	if obs.attempts["throttled"] != 3 || obs.attempts["sent"] != 3 {
+		t.Errorf("attempts = %v, want 3 throttled then 3 sent", obs.attempts)
+	}
+	if obs.attempts["negative-latency"] != 0 {
+		t.Errorf("negative latency reported: %v", obs.attempts)
+	}
+}

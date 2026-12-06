@@ -64,6 +64,10 @@ type API struct {
 	HTTPAddr    string
 	DatabaseURL string
 	LLM         LLM
+	// DeliveryDeadline is how long after approval a delivery may still be
+	// attempted; the approval transaction writes deadline_at from it. The
+	// worker reads the same variable for its retry policy.
+	DeliveryDeadline time.Duration
 }
 
 // Worker is the configuration of cmd/worker.
@@ -121,7 +125,10 @@ func LoadAPI(lookup LookupFunc) (API, error) {
 		HTTPAddr:    r.str("API_HTTP_ADDR", ":8080"),
 		DatabaseURL: r.required("DATABASE_URL"),
 		LLM:         r.llm(),
+
+		DeliveryDeadline: r.duration("DELIVERY_DEADLINE", 30*time.Minute),
 	}
+	r.check(cfg.DeliveryDeadline > 0, "DELIVERY_DEADLINE", "must be positive")
 	return cfg, r.err()
 }
 

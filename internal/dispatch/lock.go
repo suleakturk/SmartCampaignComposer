@@ -174,3 +174,33 @@ func (t *sessionTx) Rollback(ctx context.Context) error {
 	defer t.release()
 	return t.Tx.Rollback(ctx)
 }
+
+// LockOwner returns the application_name of the session that holds the
+// channel's advisory lock in the current database (see ApplicationName), or
+// "" when nobody does. Advisory locks are per database, pg_locks is not.
+func LockOwner(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, channel string) (string, error) {
+	key, err := lockKey(channel)
+	if err != nil {
+		return "", err
+	}
+	var name *string
+	err = q.QueryRow(ctx, `
+		SELECT a.application_name
+		FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		WHERE l.locktype = 'advisory' AND l.granted
+		  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		  AND l.classid = $1 AND l.objid = $2 AND l.objsubid = 2
+		LIMIT 1`, LockNamespace, key).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("lock owner: %w", err)
+	}
+	if name == nil {
+		return "", nil
+	}
+	return *name, nil
+}

@@ -14,10 +14,12 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"smartcampaigncomposer/internal/config"
 	"smartcampaigncomposer/internal/delivery"
 	"smartcampaigncomposer/internal/dispatch"
+	"smartcampaigncomposer/internal/health"
 	"smartcampaigncomposer/internal/httpserver"
 	"smartcampaigncomposer/internal/store"
 )
@@ -29,6 +31,11 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// loopStaleAfter is how long a dispatcher loop may go without a tick before
+// the worker reports itself not ready. The longest legitimate pause is the
+// handover grace or one send timeout, both far below this.
+const loopStaleAfter = 15 * time.Second
 
 func workerID() string {
 	host, err := os.Hostname()
@@ -63,9 +70,11 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	metrics := health.NewMetrics(pool)
+	channels := []string{"sms", "email"}
 	timings := dispatch.DefaultTimings(cfg.LockHeartbeatInterval, cfg.LockHeartbeatTimeout)
 	var wg sync.WaitGroup
-	for _, ch := range []string{"sms", "email"} {
+	for _, ch := range channels {
 		d := dispatch.New(dispatch.Config{
 			Channel:         ch,
 			WorkerID:        id,
@@ -79,6 +88,7 @@ func run(logger *slog.Logger) error {
 			SendTimeout:     cfg.SendTimeout,
 			Timings:         timings,
 			Logger:          logger,
+			Observer:        metrics,
 		})
 		wg.Add(1)
 		go func() {
@@ -94,6 +104,10 @@ func run(logger *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, "worker")
+	// Ready: database reachable and both dispatcher loops running. Holding a
+	// channel lock is not required; a standby worker is ready.
+	mux.HandleFunc("GET /readyz", health.ReadyHandler(health.DatabaseCheck(pool), health.LoopsCheck(metrics, channels, loopStaleAfter)))
+	mux.Handle("GET /metrics", metrics.Handler())
 	serveErr := httpserver.Run(ctx, logger, cfg.HTTPAddr, mux)
 
 	// Dispatchers finish their started requests and hand back unstarted

@@ -73,6 +73,30 @@ func DefaultTimings(heartbeatInterval, heartbeatTimeout time.Duration) Timings {
 	}
 }
 
+// Observer receives the dispatcher's operational signals (metrics, readiness).
+// Methods are called from the dispatcher's goroutines and must be quick and
+// safe for concurrent use. A nil Observer is allowed.
+type Observer interface {
+	// Tick says a dispatcher loop is alive (called at least every few seconds).
+	Tick(channel string)
+	// LockHeld reports a change of lock ownership.
+	LockHeld(channel string, held bool)
+	// LimiterRate reports the pacer's current rate in requests per second.
+	LimiterRate(channel string, rate float64)
+	// Attempt reports a recorded send attempt (class is a delivery.Class).
+	Attempt(channel, class string, latency time.Duration)
+	// RetryAfterClamped reports a Retry-After larger than the allowed maximum.
+	RetryAfterClamped(channel string)
+}
+
+type noObserver struct{}
+
+func (noObserver) Tick(string)                           {}
+func (noObserver) LockHeld(string, bool)                 {}
+func (noObserver) LimiterRate(string, float64)           {}
+func (noObserver) Attempt(string, string, time.Duration) {}
+func (noObserver) RetryAfterClamped(string)              {}
+
 // Config configures a Dispatcher.
 type Config struct {
 	Channel         string
@@ -92,6 +116,8 @@ type Config struct {
 	// means the wall clock.
 	Clock  ratelimit.Clock
 	Logger *slog.Logger
+	// Observer receives metrics and liveness signals; nil means none.
+	Observer Observer
 	// Jitter returns a random duration in [0, n]; nil means math/rand.
 	Jitter func(time.Duration) time.Duration
 	// HTTPClient overrides the provider HTTP client (tests).
@@ -115,6 +141,9 @@ type Dispatcher struct {
 func New(cfg Config) *Dispatcher {
 	if cfg.Clock == nil {
 		cfg.Clock = ratelimit.RealClock{}
+	}
+	if cfg.Observer == nil {
+		cfg.Observer = noObserver{}
 	}
 	if cfg.Jitter == nil {
 		cfg.Jitter = func(n time.Duration) time.Duration {
@@ -150,6 +179,7 @@ func (d *Dispatcher) Owner() bool { return d.owner.Load() }
 // its unstarted leases have been handed back.
 func (d *Dispatcher) Run(ctx context.Context) error {
 	for {
+		d.cfg.Observer.Tick(d.cfg.Channel)
 		conn, err := tryLock(ctx, d.cfg.DatabaseURL, d.cfg.WorkerID, d.cfg.Channel)
 		switch {
 		case err != nil && ctx.Err() == nil:
@@ -173,7 +203,11 @@ func (d *Dispatcher) own(ctx context.Context, s *session) {
 	owned, lose := context.WithCancelCause(ctx)
 	defer lose(nil)
 	d.owner.Store(true)
-	defer d.owner.Store(false)
+	d.cfg.Observer.LockHeld(d.cfg.Channel, true)
+	defer func() {
+		d.owner.Store(false)
+		d.cfg.Observer.LockHeld(d.cfg.Channel, false)
+	}()
 	d.logger.Info("dispatch lock acquired", "handover_grace", d.cfg.Timings.HandoverGrace)
 
 	hbDone := make(chan struct{})
@@ -255,6 +289,8 @@ func (d *Dispatcher) dispatch(owned context.Context, s *session, lose context.Ca
 
 	var buf []delivery.Delivery
 	for owned.Err() == nil {
+		d.cfg.Observer.Tick(d.cfg.Channel)
+		d.cfg.Observer.LimiterRate(d.cfg.Channel, d.pacer.Rate())
 		if len(buf) <= d.cfg.ClaimBatch/2 {
 			claimCtx, cancel := context.WithTimeout(owned, dbTimeout)
 			rows, err := delivery.Claim(claimCtx, s, d.cfg.Channel, d.cfg.WorkerID, d.cfg.ClaimBatch-len(buf), d.cfg.Policy.Lease)
@@ -392,7 +428,9 @@ func (d *Dispatcher) record(owned context.Context, res *delivery.Reservation, r 
 	if r.Class == delivery.ClassThrottled {
 		d.pacer.Throttled()
 		d.logger.Warn("provider throttled; pacer slowed down", "rate", d.pacer.Rate())
+		d.cfg.Observer.LimiterRate(d.cfg.Channel, d.pacer.Rate())
 	}
+	d.cfg.Observer.Attempt(d.cfg.Channel, string(r.Class), r.Latency)
 	row := res.Delivery
 	finCtx, cancel := context.WithTimeout(context.WithoutCancel(owned), dbTimeout)
 	defer cancel()
@@ -407,6 +445,7 @@ func (d *Dispatcher) record(owned context.Context, res *delivery.Reservation, r 
 		d.logger.Warn("attempt finished after the lease was lost; only the attempt record was written", attrs...)
 	default:
 		if out.Decision.Clamped {
+			d.cfg.Observer.RetryAfterClamped(d.cfg.Channel)
 			d.logger.Warn("retry_after_clamped", append(attrs, "retry_after_max", d.cfg.Policy.RetryAfterMax)...)
 		}
 		attrs = append(attrs, "status", out.Decision.Status)

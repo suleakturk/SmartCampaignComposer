@@ -714,6 +714,8 @@ type Provider interface {
 
 ## 10. API taslağı
 
+> **Faz 6 durumu:** Aşağıdaki uç noktalar uygulandı (`internal/httpapi`); ayrıca `GET /info`, `GET /campaigns/{id}/stats`, `GET /campaigns/{id}/stream` (SSE: aralıklı `stats`, sonda `end`), `GET /campaigns/{id}/deliveries` (keyset imleç) ve `GET /campaigns/{id}/deliveries/{did}/attempts` vardır. Kimlik doğrulama yoktur. 500 yanıtı opaktır (`internal error`).
+
 Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" } }`.
 
 | Metot | Yol | Açıklama |
@@ -757,14 +759,15 @@ Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" 
 | `GET /api/v1/health/delivery` | api | Kanal başına: son 60 saniyedeki başarı, 429 ve timeout oranları, p95, `healthy`/`degraded`/`down`/`unknown`, lock sahibi |
 | `GET /metrics` | api, worker | Prometheus |
 
-**Faz 4 durumu:** Worker yalnızca `/healthz` sunar ve olayları yapılandırılmış `slog` ile loglar (`delivery attempt recorded`, `retry_after_clamped`, `provider throttled`, lock alındı/kaybedildi/bırakıldı). Worker `/readyz`'si, `/metrics` ve `/api/v1/health/delivery` Faz 6'ya ertelendi.
+**Faz 6 durumu:** Faz 4'te ertelenen worker `/readyz`, `/metrics` ve `/api/v1/health/delivery` eklendi (D-21). Worker olayları ayrıca `slog` ile loglar. `scc_deliveries_total` ve `scc_queue_depth` her scrape'te veritabanından okunur (süreçler ve yeniden başlatmalar arası doğru); diğer metrikler `dispatch.Observer` kancalarından gelir ve süreç başınadır. Delivery health son 60 saniyedeki kayıtlı denemelerden hesaplanır (en az 5 deneme, aksi halde `unknown`; başarı ≥ %90 `healthy`, ≥ %50 `degraded`, altı `down`; iş bekleyip kilit sahibi yoksa `down`) ve provider'ı çağırmaz. Lock sahibi `pg_locks` ile `pg_stat_activity.application_name` birleşiminden okunur ve yalnızca geçerli veritabanıyla sınırlıdır (advisory kilitler veritabanı başınadır). Worker `/readyz` her dispatcher döngüsünün son 15 saniyede çalışmış olmasını ister. Kimlik doğrulama yoktur (demo kapsamı; README'de belirtilecek).
 
 **Temel metrikler:**
 - `scc_llm_calls_total{kind,outcome}`
 - `scc_deliveries_total{channel,final_reason}`
 - `scc_send_latency_seconds{channel}`
 - `scc_throttled_total{channel}`
-- `scc_retry_after_clamped_total`
+- `scc_retry_after_clamped_total{channel}`
+- `scc_send_attempts_total{channel,class}`
 - `scc_limiter_rate{channel}`
 - `scc_dispatch_lock_held{channel}`
 - `scc_queue_depth{channel,status}`

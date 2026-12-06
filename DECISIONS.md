@@ -265,6 +265,18 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 - **Gerekçe:** Güvenlik ve doğruluk kuralları tek yerde ve sağlayıcıdan bağımsız; mock ile gerçek yol aynı kodu çalıştırır.
 - **Sonuçlar:** Doğrulanamayan şey: gerçek Claude API ile canlı davranış (anahtar yok, hiç çağrılmadı). SDK sürümü `anthropic-sdk-go v1.84.0`, SSE ayrıştırması kayıtlı fixture ve `httptest` ile sınandı.
 
+## D-21 — Kampanya servisi, API sınırları, sağlık ve metrikler
+
+- **Karar:**
+  - `campaign.Service` HTTP'den bağımsızdır ve tipli hata kodları döner (`NOT_FOUND`, `BAD_REQUEST`, `INVALID_STATE`, `VERSION_MISMATCH`, `ALREADY_APPROVED`, `VALIDATION_FAILED`, `RECIPIENT_LIMIT_EXCEEDED`, `EMPTY_AUDIENCE`, `LLM_FAILED`, `LLM_TIMEOUT`); `httpapi` bunları durum koduna çevirir. 500 yanıtı ayrıntı sızdırmaz.
+  - Onay tek transaction'dır: `REPEATABLE READ`, 40001'de yeniden deneme, kampanya satırı `FOR UPDATE`, aynı versiyonlarla tekrar çağrı idempotent yanıt, seçilen gerçek alıcılar üzerinde render + kesin doğrulama (D-19), tek ihlalde tüm kampanya reddi, `deliveries` toplu yazımı. Geçersiz LLM önerisi kaydedilmez, kullanıcıya döner.
+  - Her model denemesi bir `llm_calls` satırıdır (D-20).
+  - **Kimlik doğrulama yoktur** (vaka çalışması kapsamı, kullanıcı onayı). README'de API'nin demo amaçlı olduğu, kimlik doğrulama içermediği, gerçek kullanıcı verisi veya gerçek mesaj gönderimi için tasarlanmadığı açıkça belirtilecek (Faz 9).
+  - Sağlık: `/readyz` veritabanı, migration sürümü ve LLM yapılandırmasına bakar, provider'a bakmaz (D-13). Delivery health ayrı bir uç noktadır ve kayıtlı denemelerden hesaplanır. Worker `/readyz` dispatcher döngülerinin canlılığına bakar.
+  - Metrikler için `prometheus/client_golang` eklendi (kullanıcı onayı). Teslimat sayaçları ve kuyruk derinliği veritabanından okunur; dispatcher içi metrikler `dispatch.Observer` kancalarıyla gelir (varsayılan no-op).
+- **Alternatifler:** Elle yazılmış metin formatı (hata riski); metrikleri yalnızca süreç içi sayaçlarla tutmak (yeniden başlatmada ve çok süreçte yanlış); onayı arka plan job'ı yapmak (açık sorular).
+- **Sonuçlar:** Eşzamanlı onayın doğruluğu satır kilidine bağlı değildir: REPEATABLE READ, aynı transaction içindeki son `UPDATE campaigns` (ilk güncelleyen kazanır, diğerleri 40001) ve `ON CONFLICT DO NOTHING` ile benzersiz anahtar bunu sağlar. Kilit kimin kazandığını (onay, eşzamanlı düzenlemeye karşı), boşa render'ı ve retry tükenmesini belirler; yeri `TestApprove_LocksTheCampaignBeforeDoingAnyWork` ile doğrulanır (mutasyonla sınandı). `unsupported_criteria` saklanmaz. Gerçek Claude API ile doğrulanmadı.
+
 ---
 
 ## Açık sorular / sonraya bırakılanlar

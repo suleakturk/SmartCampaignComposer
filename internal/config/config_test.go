@@ -316,3 +316,20 @@ func TestLoadMockProvider_RatesSummingToExactlyOneAreAllowed(t *testing.T) {
 		t.Fatalf("sum of exactly 1 must be accepted: %v", err)
 	}
 }
+
+func TestLoadAPI_DeliveryDeadline(t *testing.T) {
+	cfg, err := LoadAPI(env(validAPIEnv))
+	if err != nil || cfg.DeliveryDeadline != 30*time.Minute {
+		t.Fatalf("default: %v %v", cfg.DeliveryDeadline, err)
+	}
+	cfg, err = LoadAPI(env(merge(validAPIEnv, map[string]string{"DELIVERY_DEADLINE": "10m"})))
+	if err != nil || cfg.DeliveryDeadline != 10*time.Minute {
+		t.Fatalf("override: %v %v", cfg.DeliveryDeadline, err)
+	}
+	for _, bad := range []string{"0s", "-5m", "soon"} {
+		if _, err := LoadAPI(env(merge(validAPIEnv, map[string]string{"DELIVERY_DEADLINE": bad}))); err == nil ||
+			!strings.Contains(err.Error(), "DELIVERY_DEADLINE") {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+}
