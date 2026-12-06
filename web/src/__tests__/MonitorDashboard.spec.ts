@@ -94,6 +94,45 @@ describe('MonitorDashboard', () => {
     w.unmount()
   })
 
+  it('follows a switch to another campaign while it stays mounted', async () => {
+    // A route change from one campaign's monitor straight to another's keeps
+    // the dashboard mounted; it must show the new campaign's stream.
+    const OTHER = '99999999-8888-7777-6666-555555555555'
+    const first = stats({
+      status: 'completed',
+      finished: true,
+      in_progress: 0,
+      channels: { sms: { total: 7, by_status: { sent: 7 } }, email: { total: 0, by_status: {} } },
+      totals: { total: 7, by_status: { sent: 7 } },
+    })
+    const second = stats({
+      campaign_id: OTHER,
+      status: 'cancelled',
+      finished: true,
+      in_progress: 0,
+      channels: { sms: { total: 5, by_status: { sent: 2, cancelled: 3 } }, email: { total: 0, by_status: {} } },
+      totals: { total: 5, by_status: { sent: 2, cancelled: 3 } },
+    })
+    const { calls } = mockFetch({
+      [`GET ${P}/stream`]: () => sseResponse([sseText([['stats', first], ['end', { status: 'completed' }]])]),
+      [`GET /campaigns/${OTHER}/stream`]: () =>
+        sseResponse([sseText([['stats', second], ['end', { status: 'cancelled' }]])]),
+      'GET /health/delivery': () => json(200, health),
+      [`GET ${P}`]: () => json(200, campaign({ ...sending, status: 'completed' })),
+      [`GET /campaigns/${OTHER}`]: () => json(200, campaign({ ...sending, id: OTHER, status: 'cancelled' })),
+    })
+    const w = mount(MonitorDashboard)
+    await flush()
+    expect(w.get('tr[data-channel="sms"] td[data-status="sent"]').text()).toBe('7')
+
+    useCampaignStore().campaign = campaign({ ...sending, id: OTHER, status: 'cancelled' })
+    await flush()
+    expect(calls.some((c) => c.url.includes(`/campaigns/${OTHER}/stream`))).toBe(true)
+    expect(w.get('tr[data-channel="sms"] td[data-status="sent"]').text()).toBe('2')
+    expect(w.get('tr[data-channel="sms"] td[data-status="cancelled"]').text()).toBe('3')
+    w.unmount()
+  })
+
   it('cancels only after confirmation', async () => {
     const { calls } = mockFetch({
       [`GET ${P}/stream`]: (_c, init) => sseResponse([sseText([['stats', stats()]])], init, true),

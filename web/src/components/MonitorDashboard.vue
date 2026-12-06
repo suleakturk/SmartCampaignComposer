@@ -2,7 +2,7 @@
 // Step 5: live delivery status over SSE (§11): counters per channel and
 // status, throughput, the failure breakdown, cancellation, delivery health
 // and the channel lock owner.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { DeliveryFilter, DeliveryStatus } from '@/api/types'
 import { CAMPAIGN_STATUS_LABELS, CHANNEL_LABELS, DELIVERY_STATUS_LABELS, HEALTH_LABELS, fmt } from '@/lib/labels'
 import { summaryLine } from '@/lib/stats'
@@ -49,9 +49,20 @@ watch(
   },
 )
 
-onMounted(() => {
-  if (c.value) mon.start(c.value.id)
-})
+// The dashboard stays mounted when the route switches straight from one
+// campaign's monitor to another's (a pasted link, back/forward), so follow
+// the campaign id instead of starting once: a stream of the previous
+// campaign must never be shown under the new one.
+watch(
+  () => c.value?.id,
+  (id) => {
+    filter.value = null
+    confirmCancel.value = false
+    if (id) mon.start(id)
+    else mon.stop()
+  },
+  { immediate: true },
+)
 onBeforeUnmount(() => mon.stop())
 </script>
 
