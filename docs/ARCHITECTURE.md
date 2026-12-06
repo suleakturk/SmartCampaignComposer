@@ -520,9 +520,11 @@ COMMIT;
 | Delivery durumu | İptalin etkisi |
 |---|---|
 | `pending`, `retry_scheduled` | Anında `cancelled`. Bir daha claim edilmez (claim sorgusu yalnızca `sending` kampanyaları seçer) |
-| `leased` | `cancelled`, `lease_token=NULL`. Sender'ın pre-send tx'i satırı bulamaz ve HTTP isteği yapmaz |
+| `leased` | `cancelled`, `lease_token=NULL`. İptal commit edildikten sonra sender'ın pre-send tx'i satırı bulamaz ve HTTP isteği yapmaz. İptal tx'i sürerken commit edilen bir pre-send için aşağıdaki nota bakın |
 | `in_flight` (istek yolda) | Dokunulmaz. Provider'ın gerçek sonucu yazılır (`sent` / `failed`). Sonuç retryable veya 429 ise sonuç tx'i kampanyanın iptal edildiğini görür ve satırı `cancelled` / `campaign_cancelled` yapar. Sonuç **belirsiz** ise (timeout, yanıt öncesi kopma) satır `cancelled` / `cancelled_outcome_unknown` olur: mesaj gitmiş olabilir. Her iki durumda retry yok |
 | `in_flight` + lease doldu (worker öldü) | Claim artık almaz. Tamamlanma görevi bu satırları `cancelled` + `final_reason='cancelled_outcome_unknown'` olarak kapatır ve dashboard'da "belirsiz" olarak ayrıca sayar. İptal edilmiş bir kampanya için tekrar deneme yapılmaz |
+
+**İptal transaction'ı sırasındaki yarış (D-18, Faz 9 sonrası gözlem):** İptal `READ COMMITTED` altında çalışır ve commit edene kadar pre-send'ler kampanyayı `sending` görür. Pre-send, iptalin henüz güncellemediği bir `leased` satırı `FOR UPDATE` ile önce kilitlerse onu `in_flight` yapıp commit eder; iptalin `UPDATE`'i satırı yeniden değerlendirir ve `in_flight` olduğu için atlar. Bu satır uçuştaki istek gibi gönderilir ve sonucunu yazar. Yani "iptalden sonra yeni gönderim başlamaz" kuralı iptalin **commit** anından itibaren geçerlidir; pencere iptal edilen satır sayısıyla büyür. Tam stack'te 6.317 teslimlik bir kampanyada iptalden sonra 36 mesaj gitti (pre-send'ler iptal tx'inin başlangıcından en fazla 304 ms sonra); çift gönderim veya consent ihlali olmadı. Mekanizma koddan çıkarımdır, iptal tx'inin süresi ölçülmedi. Olası düzeltme (pre-send'de `FOR SHARE OF c`) uygulanmadı.
 
 ### 7.7 Retry politikası ve sınırlar
 
