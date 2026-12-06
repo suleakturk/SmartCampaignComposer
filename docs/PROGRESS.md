@@ -2,15 +2,15 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-05, after commit `0ad0d60`. **Phase 4 is done and committed; Phase 5 has not started.**
+Last updated: 2026-12-06. **Phase 5 is implemented and tested locally; it is not committed.** Last commit on `main` is `d62066d` (docs only, after Phase 4 `0ad0d60`).
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `0ad0d60` "feat: implement reliable async delivery worker" (Phase 4) |
-| Working tree | Clean after `0ad0d60` (only this status update since) |
+| Last commit | `d62066d` "docs: record phase 4 commit in progress" (Phase 4 code is `0ad0d60`) |
+| Working tree | Phase 5 changes, **not committed**: `internal/llm/**` (new), `go.mod`, `go.sum`, `DECISIONS.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, this file |
 | Remote `origin/main` | After `git fetch`, `git branch -vv` shows `main` at `0ad0d60`, level with `origin/main`. GitHub Actions for this push was not looked at |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
@@ -37,7 +37,7 @@ Commits so far:
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
 | 3. Mock provider | Done, reviewed by the user | `a9e806a` |
 | 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
-| 5. LLM layer | Next, not started (needs approval) | |
+| 5. LLM layer | Done locally, awaiting the user's review and commit | not committed |
 | 6. Campaign service and API | Not started | |
 | 7. End-to-end reliability | Not started | |
 | 8. Frontend | Not started | |
@@ -83,7 +83,29 @@ Commits so far:
 - Deferred to Phase 6 by the user's decision: worker `/readyz`, `/metrics`, `/api/v1/health/delivery`.
 - No migration changed.
 
+### Phase 5: LLM layer
+- `internal/llm`: `types.go` (`Provider`, request and proposal types, `Usage`/`Attempt`, `ContentDelta`, errors), `backend.go` (`Backend`, `Turn`, `Tool`, `Exchange`), `engine.go` (`Engine`: strict parse, `segment.ValidateProposal`, `content.ValidateSMS/ValidateEmail`, repair loop, per-call timeout), `prompt.go` (system prompts, tool schemas; the brief is passed inside `<brief>` as data).
+- `internal/llm/mock`: deterministic fixtures from the brief, or an injected `Scenario`; goes through the same `Engine`. `internal/llm/anthropic`: `anthropic-sdk-go v1.84.0`, forced single tool, segment call non-streaming, content call streaming, SDK retries off. `internal/llm/factory`: picks the provider from `config.LLM` (no silent mock fallback, D-06).
+- New dependency `github.com/anthropics/anthropic-sdk-go v1.84.0` (plus its indirect modules in `go.mod`/`go.sum`).
+- Design recorded in `DECISIONS.md` D-20 and `ARCHITECTURE.md` §8. **Deviations from the approved plan:** (1) the repair loop sits in an `Engine` over a `Backend` interface instead of inside each provider; (2) the `Provider` interface additionally returns `Usage.Attempts`, which Phase 6 turns into `llm_calls` rows; (3) a `SegmentRequest.Cities` field carries the valid city codes (as planned) and issue paths sent to the model are rewritten from `$...` to `$.segment...`.
+- Nothing is wired into `cmd/api` yet (Phase 6). No migration changed, no config field added.
+
 ## Test results
+
+Run on 2026-12-06 against the uncommitted Phase 5 working tree:
+
+| Command | Result |
+|---|---|
+| `make check` (vet, golangci-lint v2.15.0, build, `go test -race -count=1 -tags integration ./...` against the compose Postgres, web lint/typecheck/build/Vitest, compose config, test inventory) | exit 0 (after fixing 4 lint findings: 1 gofmt, 3 unnecessary conversions) |
+| `go test -race -count=1 -tags integration -v ./...` (compose Postgres, through Docker) | **244 top-level tests, 520 subtests, 0 failures, 0 skips** (Phase 4 was 200 / 494) |
+
+New per package (top-level / subtests): `llm` 23/12, `llm/anthropic` 14/3, `llm/mock` 5/5, `llm/factory` 2/6. All of them are unit tests; none needs the database or a key.
+
+Mutation check: dropping the failed attempt from the history sent on repair made 3 `llm` tests fail; the code was restored. Stability reruns (`-count=N`) were not done for the new tests; the timeout tests use 30–100 ms limits and could be flaky on a very slow machine.
+
+What the Phase 5 tests do **not** prove: nothing calls the real Claude API (no key was used or available). The Anthropic backend is tested against a local `httptest` server with a hand-written SSE fixture and JSON response that follow the SDK's documented event types; the real service's exact stream, its handling of the loose tool schema, `tool_choice` on `claude-sonnet-5-5`, and the quality of the prompts and of the Turkish output are **unverified**. The mock's fixtures are keyword rules, not a model.
+
+### Phase 4 test results (historical)
 
 Run on 2026-12-05 against the Phase 4 working tree (after the review fixes) later committed as `0ad0d60`:
 
@@ -123,7 +145,7 @@ Per package (top-level / subtests): `audience` 14/23, `config` 12/33, `contact` 
 
 Two checks beyond the suite: deliberately removing the slot release and, separately, the per-key lock made `TestSend_TwoProcessesRaceOnOneKeyAndTheLoserGivesItsSlotBack` and `TestSend_ConcurrentSameKeyAcceptsExactlyOnce` fail, then the code was restored. A manual smoke test built the `mock-provider` image with `docker compose up -d --build mock-provider` and used `curl` for accept, byte-identical replay with `Idempotent-Replay: true`, 422 for a different payload, `/admin/stats`, `/admin/reset`, and 404 on `/admin/stats` with `PROVIDER_ADMIN` unset. That smoke test is not automated.
 
-Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` and `internal/delivery/deliverytest` (test helpers). `cmd/worker`'s behaviour runs through the `internal/dispatch` integration tests, but `main` (signals, `/healthz`, both dispatchers together) is not tested.
+Go packages **without tests** (current, `llm*` packages all have tests): `cmd/api`, `cmd/worker`, `cmd/mockprovider`, `cmd/migrate`, `cmd/seed` (wiring only), `migrations` (exercised through `internal/store`), `internal/testutil/pgtest` and `internal/delivery/deliverytest` (test helpers). `cmd/worker`'s behaviour runs through the `internal/dispatch` integration tests, but `main` (signals, `/healthz`, both dispatchers together) is not tested.
 
 `audience` SQL paths run only with `-tags integration`; plain `go test ./...` does not execute them.
 
@@ -137,10 +159,20 @@ Decisions and work that are not done:
 
 Not verified:
 - GitHub Actions results (see above).
-- The real Claude API and the planned `anthropic-sdk-go` integration; nothing calls the API yet and the SDK is not in `go.mod`.
+- The real Claude API: `anthropic-sdk-go` is now in `go.mod` and tested against a local fake server only (see Phase 5 test results).
 - A full `docker compose up` of every service was not run. In Phase 4 the `worker` image was not built or started; only `go build` and the tests ran.
 
 ## Known technical limitations and debt
+
+Phase 5:
+- **Not tried against the real API** (see above). Prompt wording, the loose tool schema and the Turkish message quality are untested; the first real run may need prompt changes.
+- **Per-call timeout, not per-request.** With 2 repairs the worst case is 3 × `LLM_TIMEOUT` (3 minutes at the default 60 s) plus the model's own time; Phase 6 should bound the HTTP request or show progress.
+- **A segment is still only validated, not tried on data.** A valid but silly segment (for example everyone) is accepted; the audience preview (Phase 6) is the user's check.
+- **Repair covers validation failures only.** Truncated output (`max_tokens`: 2048 for a segment, 4096 for content), a missing tool call, a stream cut-off and API errors end the call with an error and no retry. There is no retry on 429/529 either (SDK retries are off on purpose).
+- Segment issue paths exist in two forms: relative to the segment (`SegmentProposal.Issues`, for the UI) and relative to the tool input (`Attempt.Issues`, what the model saw). Phase 6 must store the second as `validation_errors` or convert deliberately.
+- Token usage in `Usage` counts input tokens reported by the API per attempt; prompt-cache fields are ignored (no caching is used).
+- The content estimate uses `ContentRequest.MaxValueLen` or `DefaultMaxValueLen = 30`; Phase 6 should pass real maxima.
+- The mock's default fixtures understand a few Turkish keywords only (`sepet`, `satın alma`, `almayan`, `yaş`, city codes and names).
 
 Phase 4:
 - **New work after a lock loss is fenced by the database; already admitted reservations by time.** Claim and pre-send commit only on the lock session, so the old owner cannot reserve anything after losing the lock. A reservation it made before the loss may still start until its `ReservationTTL` (2.1 s) runs out; the new owner's grace (default 4 s) covers that. This holds only if both workers run the same code constants, the monotonic clock keeps running, and the process does not freeze between the expiry check and the HTTP start. A frozen process can still exceed the channel rate briefly during a handover. Duplicate acceptance is still prevented by `lease_token` fencing and provider idempotency.
@@ -177,8 +209,8 @@ Phase 2:
 
 Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 5, LLM layer
+## Next: Phase 6, campaign service and API
 
-Scope from the Phase 5 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/llm` (`mock`, `anthropic`, repair loop). Verification tests: success after repair, repair exhausted, broken JSON, timeout, stream fixture parsing. It adds the planned `anthropic-sdk-go` dependency and uses model `claude-sonnet-5-5`.
+Scope from the Phase 6 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/campaign`, `internal/httpapi`, `internal/health`, `cmd/api`. It wires `llm.Provider` (via `internal/llm/factory`), writes `llm_calls` from `Usage.Attempts`, runs the approval transaction with the exact per-recipient check, and adds the deferred worker `/readyz`, `/metrics` and delivery-health endpoints.
 
-Phase 4 is accepted; do not start Phase 5 until the user explicitly approves it.
+Phase 5 awaits the user's review and commit; do not start Phase 6 until the user explicitly approves it.

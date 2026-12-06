@@ -647,6 +647,11 @@ type Provider interface {
 }
 ```
 
+- **Katmanlar (Faz 5, D-20):** `llm.Engine` `Provider`'ı gerçekler ve bir `llm.Backend` (tek model çağrısı: `anthropic`, `mock`) üzerinde ayrıştırma + anlamsal doğrulama + onarım döngüsünü çalıştırır. `internal/llm/factory` `config.LLM`'den seçer (anahtarsız `anthropic` ve bilinmeyen değer hata verir). Prompt'lar ve tool şemaları `internal/llm/prompt.go`'dadır; brief `<brief>` içinde veri olarak verilir.
+- **Dönen veri:** `SegmentProposal{Segment, UnsupportedCriteria, Issues, Raw}` ve `ContentProposal{SMSBody, EmailSubject, EmailBody, Issues, Raw}`; `Valid()` hata kalmadığını söyler (içerikte uyarılar `Issues` içinde kalır ama `Valid()`'i bozmaz). `Usage.Attempts[]`: deneme numarası, onarım mı, sonuç (`valid|invalid|unparsable|timeout|error`), ham çıktı, hatalar, token, gecikme. **`llm_calls` satırları Faz 6'da bu veriden yazılır; Faz 5 DB'ye yazmaz.**
+- **`ContentDelta`:** `delta` (tool girdisinin JSON parçası, `attempt` ile) ve `repair` (bir önceki denemenin hataları, yeni deneme başlıyor). Stream bittikten sonra doğrulanır; onarım yeni bir stream açar.
+- **Segment çağrısı senkron** (stream'siz), içerik çağrısı stream'dir. İkisi de `tool_choice` ile tek tool'u zorlar; tool şeması gevşektir, anlamı doğrulayıcılar denetler. `max_tokens` ile kesilen, tool çağrısı içermeyen ve yarıda kesilen stream onarım turu açmaz, hata olarak döner.
+
 - `LLM_PROVIDER=anthropic` → anthropic-sdk-go, tool use + JSON schema. `LLM_PROVIDER=mock` → deterministik fixture'lar, testte enjekte edilebilen senaryolar. `make test` API key istemez.
 - **Doğrulama zinciri:** JSON parse → şema doğrulaması → anlamsal doğrulama. Hatalar yapılandırılmış olarak modele geri gönderilir (en fazla 2 onarım turu). Hâlâ geçersizse sonuç hatalarla birlikte kullanıcıya gösterilir ve elle düzenlenir. Her çağrı `llm_calls` tablosuna yazılır.
 - **Segment kuralları:**

@@ -250,6 +250,21 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
   - URL ve kupon denetimi bir uydurma-önleme emniyetidir: şemalı ve `www` bağlantılar her zaman, şemasız alan adları yalnızca listedeki uzantılarla yakalanır; e-posta adresleri bağlantı sayılmaz; brief'teki yalnız-alan-adı bağlantısı o alan adının her yoluna, yol içeren bağlantı yalnızca o yola (sorgu ve fragment serbest) izin verir. Açık kupon ifadeleri (kapalı işaret kelimesi listesi + tam kod eşleşmesi) hata, belirsiz harf+rakam ifadeleri uyarıdır. Sınırlar ARCHITECTURE §8'de listelidir.
   - Sıfır genişlikli karakterler (`U+200B`, `U+2060`, `U+FEFF`) boşluk sayılmaz; bu bilinçli ve testle sabittir, kapsam genişletilmedi.
 
+## D-20 — LLM katmanı: Backend / Engine ayrımı, `llm_calls` verisinin üretimi ve onarım kuralları
+
+- **Karar:**
+  - `llm.Backend` tek bir model çağrısı yapar (anthropic, mock). `llm.Engine` `Provider` arayüzünü gerçekler: ayrıştırma, anlamsal doğrulama ve onarım döngüsü Engine'dedir. Mock da aynı Engine'den geçer; testlerde gerçek doğrulama ve onarım çalışır.
+  - Her çağrı **zorunlu tek tool** ile yapılır (`tool_choice`). Tool şeması yalnızca biçimi sabitler (gevşek, özyinelemesiz); anlam `segment.ValidateProposal` ve `content.ValidateSMS/ValidateEmail` ile denetlenir.
+  - Onarım: ilk çağrı + en fazla `LLM_MAX_REPAIR_ATTEMPTS` (2) tur, yani en çok 3 model çağrısı. Önceki cevap `tool_use`, hata listesi `is_error` tool sonucu olarak modele geri verilir. **Yalnızca doğrulama hatası ve bozuk/şemaya uymayan JSON onarım nedenidir.** Zaman aşımı, ağ/API hatası, kesilen çıktı (`max_tokens`), tool çağrısı olmaması ve stream hatası onarım turu açmaz, hata olarak döner. İçerikte yalnızca **hata** onarım başlatır, uyarı başlatmaz.
+  - Onarım tükenince sonuç hatalarla birlikte **hata olmadan** döner (`Valid() == false`); kullanıcı elle düzenler.
+  - **Zaman aşımı çağrı başınadır** (`LLM_TIMEOUT`), bütün döngü için değil. Çağıranın `ctx` iptali zaman aşımı sayılmaz.
+  - SDK'nın kendi yeniden denemesi kapalıdır (`WithMaxRetries(0)`); aksi halde gecikme ve maliyet deneme kayıtlarından saklanırdı.
+  - Faz 5 veritabanına yazmaz. Her model çağrısı `Usage.Attempts` içinde (ham çıktı, hatalar, token, gecikme, sonuç) döner; **`llm_calls` satırlarını Faz 6'daki kampanya servisi yazar**, deneme başına bir satır.
+  - Segment hataları çağıran için segment köküne göre (`$.children[0]…`), modele giden geri bildirimde ve `Attempt.Issues` içinde tool girdisine göre (`$.segment.children[0]…`) yazılır.
+- **Alternatifler:** Doğrulamayı her backend'e yazmak (mock gerçeği test etmezdi); Provider içinde DB'ye yazmak (Faz 5 kapsamı dışı, test için DB gerektirirdi); stream'siz içerik çağrısı (UI'da bekleme).
+- **Gerekçe:** Güvenlik ve doğruluk kuralları tek yerde ve sağlayıcıdan bağımsız; mock ile gerçek yol aynı kodu çalıştırır.
+- **Sonuçlar:** Doğrulanamayan şey: gerçek Claude API ile canlı davranış (anahtar yok, hiç çağrılmadı). SDK sürümü `anthropic-sdk-go v1.84.0`, SSE ayrıştırması kayıtlı fixture ve `httptest` ile sınandı.
+
 ---
 
 ## Açık sorular / sonraya bırakılanlar
