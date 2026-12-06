@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06. **Phase 5 is implemented and tested locally; it is not committed.** Last commit on `main` is `d62066d` (docs only, after Phase 4 `0ad0d60`).
+Last updated: 2026-12-06, after commit `1b6289e`. **Phase 5 is done, committed and pushed; Phase 6 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `d62066d` "docs: record phase 4 commit in progress" (Phase 4 code is `0ad0d60`) |
-| Working tree | Phase 5 changes, **not committed**: `internal/llm/**` (new), `go.mod`, `go.sum`, `DECISIONS.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, this file |
-| Remote `origin/main` | After `git fetch`, `git branch -vv` shows `main` at `0ad0d60`, level with `origin/main`. GitHub Actions for this push was not looked at |
+| Last commit | `1b6289e` "feat: add LLM layer with repair loop, mock and Anthropic backends (phase 5)" |
+| Working tree | Clean after `1b6289e` (only this status update since) |
+| Remote `origin/main` | `git push` of `1b6289e` succeeded (`d62066d..1b6289e`). GitHub Actions for this push was not looked at |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Not observed.** It has never been confirmed that CI is green on GitHub; only local `make check` runs |
 
@@ -27,6 +27,8 @@ Commits so far:
 | `a9e806a` | Phase 3: mock provider (19 files: 9 modified, 10 new) |
 | `8aa1a9a` | `docs/PROGRESS.md`: Phase 3 commit recorded |
 | `0ad0d60` | Phase 4: delivery core, including the review fixes (24 files: 5 modified, 19 new) |
+| `d62066d` | `docs/PROGRESS.md`: Phase 4 commit recorded |
+| `1b6289e` | Phase 5: LLM layer (19 files: 6 modified, 13 new in `internal/llm`) |
 
 ## Phase status
 
@@ -37,7 +39,7 @@ Commits so far:
 | 2. Pure domain logic | Done, approved by the user | `0dfe0d8` |
 | 3. Mock provider | Done, reviewed by the user | `a9e806a` |
 | 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
-| 5. LLM layer | Done locally, awaiting the user's review and commit | not committed |
+| 5. LLM layer | Done | `1b6289e` |
 | 6. Campaign service and API | Not started | |
 | 7. End-to-end reliability | Not started | |
 | 8. Frontend | Not started | |
@@ -92,7 +94,7 @@ Commits so far:
 
 ## Test results
 
-Run on 2026-12-06 against the uncommitted Phase 5 working tree:
+Run on 2026-12-06 against the Phase 5 tree later committed as `1b6289e`:
 
 | Command | Result |
 |---|---|
@@ -213,4 +215,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope from the Phase 6 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `internal/campaign`, `internal/httpapi`, `internal/health`, `cmd/api`. It wires `llm.Provider` (via `internal/llm/factory`), writes `llm_calls` from `Usage.Attempts`, runs the approval transaction with the exact per-recipient check, and adds the deferred worker `/readyz`, `/metrics` and delivery-health endpoints.
 
-Phase 5 awaits the user's review and commit; do not start Phase 6 until the user explicitly approves it.
+Phase 5 is committed; do not start Phase 6 until the user explicitly approves it.
