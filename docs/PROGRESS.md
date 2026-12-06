@@ -2,18 +2,18 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after commit `5b2779e`. **Phase 8 (frontend) is done in the working tree, not committed. Phase 9 has not started.**
+Last updated: 2026-12-06, after commit `f47b81f`. **Phase 8 (frontend) is done, committed and pushed (`f47b81f`), CI green. Phase 9 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `5b2779e` "docs: record phase 7 commit and CI result in progress" (Phase 7 code: `42b6b69`) |
-| Working tree | Phase 8 changes, **not committed**: 43 files (7 modified, 36 new), all under `web/src/**` plus the docs listed under Phase 8 |
-| Remote `origin/main` | `origin/main` is at `42b6b69` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 7 commit is pushed |
+| Last commit | `f47b81f` "feat: implement campaign frontend (phase 8)" (Phase 8) |
+| Working tree | Clean after `f47b81f` (only this status update since) |
+| Remote `origin/main` | `origin/main` is at `f47b81f` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 8 commit is pushed |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
-| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified |
+| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified. **Phase 8 (`f47b81f`): observed on 2026-12-06** through the public GitHub API, run #16 (id 47649636455, event `push`): `success`; all four jobs `success`: Frontend (lint, typecheck, test, build) 33 s, Go (build, vet, lint, unit + integration) ~3 min, Docker images and compose config ~1 min 46 s, End-to-end ~4 min 19 s. Only job statuses were read, not the logs, so the Vitest count on the runner is not verified |
 
 Commits so far:
 
@@ -34,6 +34,7 @@ Commits so far:
 | `7ab5fc7` | `docs/PROGRESS.md`: Phase 6 commit recorded |
 | `42b6b69` | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
 | `5b2779e` | `docs/PROGRESS.md`: Phase 7 commit and CI result recorded |
+| `f47b81f` | Phase 8: frontend (43 files: 7 modified, 36 new) |
 
 ## Phase status
 
@@ -47,7 +48,7 @@ Commits so far:
 | 5. LLM layer | Done | `1b6289e` |
 | 6. Campaign service and API | Done | `2a1c6c5` |
 | 7. End-to-end reliability | Done, CI green | `42b6b69` |
-| 8. Frontend | Done, not committed | — |
+| 8. Frontend | Done | `f47b81f` |
 | 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
 
 ## Completed work
@@ -135,7 +136,7 @@ Commits so far:
 
 ## Test results
 
-Phase 8 runs on 2026-12-06 against the uncommitted Phase 8 working tree:
+Phase 8 runs on 2026-12-06 against the Phase 8 tree later committed as `f47b81f`:
 
 | Command | Result |
 |---|---|
@@ -247,7 +248,7 @@ Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovi
 Decisions and work that are not done:
 - **Whole-campaign rejection on one over-limit recipient** (approval step 4, ARCHITECTURE §6): kept as designed. Skipping and reporting that recipient instead is an open product question (`DECISIONS.md`, open questions).
 - Open questions from `DECISIONS.md`: pause/resume and manual re-send, delivery webhooks, background approval job (`approving` state), quiet hours and İYS checks, at-most-once mode for providers without idempotency.
-- Phase 8 is not committed. The compose stack of the smoke test was stopped with `docker compose down` (database volume kept).
+- The compose stack of the Phase 8 smoke test was stopped with `docker compose down` (database volume kept).
 - `README.md` and `ai-sessions/` do not exist (Phase 9). The case requires both; every session export must be scrubbed of keys and personal data.
 - `docs/PROJECT_CONTEXT.md` §6 to §8 still say Phase 2 is uncommitted and next. It is a historical hand-over; this file is authoritative for status. It was not rewritten, by instruction.
 
@@ -337,4 +338,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope from the Phase 9 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `README.md`, the final `DECISIONS.md`, `ai-sessions/`. Verification: `docker compose up` and `make test` on a clean checkout. The README must state that the API is a demo without authentication, not meant for real user data or real message sending (user requirement, Phase 6). `ai-sessions/` exports must be scrubbed of keys and personal data.
 
-Phase 8 is not committed yet (the user commits); do not start Phase 9 until the user explicitly approves it.
+Phase 8 is committed and pushed (`f47b81f`); do not start Phase 9 until the user explicitly approves it.
