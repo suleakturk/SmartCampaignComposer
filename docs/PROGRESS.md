@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, on top of commit `0a63e93`. **Phase 9 (delivery) is done and verified on a clean copy, but not committed.** All phases 0–9 are complete.
+Last updated: 2026-12-06, after commit `c1863bc`. **Phase 9 (delivery) is done, verified on a clean copy and committed (`c1863bc`), not yet pushed.** All phases 0–9 are complete.
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `0a63e93` "docs: record phase 8 commit and CI result in progress" (Phase 8 code is `f47b81f`) |
-| Working tree | Phase 9 changes, **not committed**: new `README.md`, `ai-sessions/`; modified `DECISIONS.md`, `CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, `docs/PROGRESS.md` |
-| Remote `origin/main` | `origin/main` was at `0a63e93` at the start of Phase 9 (checked with `git fetch` and `git rev-parse` on 2026-12-06) |
+| Last commit | `c1863bc` "docs: add README, final decisions and AI session exports (phase 9)" (Phase 9) |
+| Working tree | Clean after `c1863bc` (only this status update since) |
+| Remote `origin/main` | `origin/main` is at `0a63e93` (checked with `git fetch` and `git rev-parse` on 2026-12-06): `c1863bc` is **not pushed** yet (`main` is 1 commit ahead) |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified. **Phase 8 (`f47b81f`): observed on 2026-12-06** through the public GitHub API, run #16 (id 47649636455, event `push`): `success`; all four jobs `success`: Frontend (lint, typecheck, test, build) 33 s, Go (build, vet, lint, unit + integration) ~3 min, Docker images and compose config ~1 min 46 s, End-to-end ~4 min 19 s. Only job statuses were read, not the logs, so the Vitest count on the runner is not verified |
 
@@ -36,6 +36,7 @@ Commits so far:
 | `5b2779e` | `docs/PROGRESS.md`: Phase 7 commit and CI result recorded |
 | `f47b81f` | Phase 8: frontend (43 files: 7 modified, 36 new) |
 | `0a63e93` | `docs/PROGRESS.md`: Phase 8 commit and CI result recorded |
+| `c1863bc` | Phase 9: README, final decisions, AI session exports, doc fixes (17 files: 6 modified, 11 new) |
 
 ## Phase status
 
@@ -50,7 +51,7 @@ Commits so far:
 | 6. Campaign service and API | Done | `2a1c6c5` |
 | 7. End-to-end reliability | Done, CI green | `42b6b69` |
 | 8. Frontend | Done | `f47b81f` |
-| 9. Delivery (README, final decisions, `ai-sessions/`) | Done, verified on a clean copy | not committed |
+| 9. Delivery (README, final decisions, `ai-sessions/`) | Done, verified on a clean copy | `c1863bc` |
 
 ## Completed work
 
@@ -274,7 +275,7 @@ Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovi
 Decisions and work that are not done:
 - **Whole-campaign rejection on one over-limit recipient** (approval step 4, ARCHITECTURE §6): kept as designed. Skipping and reporting that recipient instead is an open product question (`DECISIONS.md`, open questions).
 - Open questions from `DECISIONS.md`: pause/resume and manual re-send, delivery webhooks, background approval job (`approving` state), quiet hours and İYS checks, at-most-once mode for providers without idempotency.
-- **Phase 9 is not committed.** The user commits and pushes; CI has not run on it.
+- **Phase 9 is committed (`c1863bc`) but not pushed**; GitHub Actions has not run on it and no CI result is recorded.
 - **`ai-sessions/07-…` ends at the last export**, which ran after the Phase 9 report and the pre-commit fixes; only the closing reply after the export command is missing (a session cannot export itself after it ends). Re-running `export_sessions.py` later would add it; the redaction terms must be passed again.
 - Only the Claude Code sessions stored on this machine are exported; any conversation outside them is not in `ai-sessions/` and was not recreated.
 - The repository URL in this file and in `docs/PROJECT_CONTEXT.md` contains the GitHub login (it is the public repository address, kept on purpose). The developer's full name was removed from `docs/PROJECT_CONTEXT.md` (§7, "Git identity" row) before the Phase 9 commit.
@@ -364,4 +365,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 ## Next
 
-All phases in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) are done. Remaining steps belong to the user: review and commit Phase 9, push, and check the CI run. Nothing else is planned; the open questions in `DECISIONS.md` are out of the case scope.
+All phases in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) are done. Remaining steps belong to the user: push `c1863bc` (and this status update) and check the CI run. Nothing else is planned; the open questions in `DECISIONS.md` are out of the case scope.
