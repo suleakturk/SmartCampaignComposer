@@ -203,7 +203,7 @@ Full detail: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2 (components), §4 (data mo
 | Remote | `origin` → `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | Upstream | `main` tracks `origin/main`. The local `origin/main` ref points to `912642b`, so the branch was up to date with the last known remote state. The remote was **not** fetched to re-verify. |
 | Commits | `cf2888d` chore: bootstrap project skeleton, toolchain and CI (phase 0). `912642b` feat: add database schema and seed infrastructure. |
-| Git identity | `user.name` = Şule Aktürk; `user.email` is configured locally (deliberately not copied into this file). The user verified their identity themselves. |
+| Git identity | `user.name` and `user.email` are configured locally (deliberately not copied into this file). The user verified their identity themselves. |
 | Working tree | Clean before this file was created. `docs/PROJECT_CONTEXT.md` itself was new and not yet committed at that time (it was committed afterwards as `4b036c4`). |
 | GitHub Actions | **Unknown.** Whether CI has run on GitHub after the push, and with what result, has not been checked. |
 

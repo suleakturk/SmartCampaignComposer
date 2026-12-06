@@ -1,6 +1,6 @@
 # Smart Campaign Composer — Mimari
 
-> Durum: **Taslak v3**. Kararların gerekçeleri için bkz. [`DECISIONS.md`](../DECISIONS.md). Uygulama sırası: [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md).
+> Durum: **v3, uygulandı (Faz 0–9)**. Uygulama sırasında yapılan değişiklikler ilgili bölümlerde "Faz N" notlarıyla işaretlidir. Kararların gerekçeleri için bkz. [`DECISIONS.md`](../DECISIONS.md). Uygulama sırası: [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md).
 > v2 değişiklikleri: değişmez onay snapshot'ı, adres uygunluğu, lease_token ile korunan gönderim öncesi kontrol, toplam deneme sınırı, provider idempotency transaction'ı, kanal başına advisory lock + pacer.
 > v3 değişiklikleri: `attempt_count` = "başlatılmış deneme" (§7.3), trigger yalnızca payload alanlarını korur (§4.5), `retry_deadline_exceeded` nedeni ve dashboard ayrımı (§7.7, §10, §11), `final_reason` kodları küçük harf snake_case.
 
@@ -33,13 +33,14 @@ Pazarlamacı doğal dilde bir kampanya isteği (brief) yazar. Sistem:
                                      │                │  campaigns, deliveries (= kuyruk),
                                      │                │  delivery_attempts, llm_calls
                                      └───────▲────────┘
-                                             │ pool: claim / pre-send / sonuç tx
-                                             │ ayrılmış conn: advisory lock (sms), (email)
+                                             │ pool: sonuç tx, bakım (sweeper, tamamlayıcı)
+                                             │ ayrılmış conn (lock oturumu): advisory lock
+                                             │   (sms), (email) + claim + pre-send (§7.1)
                                 ┌────────────┴──────────────┐  HTTP + Idempotency-Key  ┌──────────────────┐
                                 │  worker (Go, cmd/worker)  │ ───────────────────────▶ │  mock-provider   │
                                 │  kanal başına dispatcher: │ ◀── 200/4xx/429/5xx ──── │  (Go)            │
                                 │  lock → pacer(100/s,b=1)  │      / timeout           │  chaos + dedup   │
-                                │  → sender havuzu          │                          │  provider DB     │
+                                │  → kapı → sender havuzu   │                          │  provider DB     │
                                 └───────────────────────────┘                          └──────────────────┘
 ```
 
@@ -69,8 +70,8 @@ internal/
   content/      şablon parser'ı, render, SMS encoding/birim hesabı, validator
   campaign/     state machine, servis, onay ve iptal transaction'ları
   delivery/     claim, pre-send tx, sonuç tx, retry politikası, hata sınıflandırması
-  dispatch/     advisory lock + heartbeat, pacer, sender havuzu
-  ratelimit/    limiter sarmalayıcı (sahte saatle test edilebilir)
+  dispatch/     advisory lock + heartbeat, lock oturumunda claim/pre-send, dispatch ve bakım döngüleri, provider istemcisi
+  ratelimit/    kendi pacer'ımız ve başlatma kapısı (`Gate`), enjekte saat (sahte saatle test edilebilir)
   mockprovider/ handler'lar, idempotency store, chaos motoru
   store/        pgx repository'leri, tx yardımcıları
   httpapi/      handler'lar, SSE yardımcıları, hata modeli

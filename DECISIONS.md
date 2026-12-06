@@ -4,6 +4,8 @@ Projedeki önemli teknik kararlar ve gerekçeleri. Ayrıntılı tasarım: [`docs
 
 Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuçlar / kabul edilen riskler**
 
+**Son hal (Faz 9, 2026-12-06):** D-01…D-22 uygulandı ve geçerlidir. Bir karar uygulama sırasında değiştiyse değişiklik aynı kaydın altında, fazıyla birlikte yazılıdır (ör. D-10 "Faz 4 değişiklikleri"); eski ifade yerinde bırakılıp işaretlenmiştir. Doğrulanmamış varsayımlar ve açık sorular bu dosyanın sonundadır.
+
 | # | Karar | Durum |
 |---|---|---|
 | D-01 | Backend Go | Kabul |
@@ -117,9 +119,9 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 - **Karar:**
   - SMS ve e-posta için ayrı lock: `pg_try_advisory_lock(73501, 1)` ve `pg_try_advisory_lock(73501, 2)`.
   - Lock, havuz dışı **ayrılmış bir bağlantıda** session-level alınır ve dispatcher yaşadığı sürece tutulur.
-  - Heartbeat: 2 saniyede bir `SELECT 1`, 1 saniye timeout. Heartbeat başarısız olursa dispatcher lock'ı kaybedilmiş sayar ve gönderimi hemen durdurur.
+  - Heartbeat: 2 saniyede bir, 1 saniye timeout. Heartbeat başarısız olursa dispatcher lock'ı kaybedilmiş sayar ve gönderimi hemen durdurur. *(Faz 4'te değişti: yoklama `SELECT 1` değil, `pg_locks` sorgusudur; aşağıya bakın.)*
   - Süreç çökerse bağlantı kapanır ve PostgreSQL lock'ı serbest bırakır. FIN'siz kopmalar sunucu TCP keepalive'ı ile yaklaşık 25 saniyede tespit edilir.
-  - Limiter (`rate.Every(10ms)`, burst 1) **lock alınınca oluşturulur, kaybedilince atılır**. Tek bir pacer goroutine'i sırayla semafor yeri bekler, token alır ve satırı sender'a verir. Sender'lar limiter'a dokunmaz. 429 geldiğinde limit yalnızca düşürülür.
+  - Limiter (100/s, burst 1) **lock alınınca oluşturulur, kaybedilince atılır**. *(Faz 4'te değişti: `golang.org/x/time/rate` yerine kendi pacer'ımız ve ek olarak bir başlatma kapısı; hız `N / 1,05 s`. Aşağıdaki "Faz 4 değişiklikleri" bu maddeyi geçersiz kılar.)* Tek bir pacer goroutine'i sırayla semafor yeri bekler, token alır ve satırı sender'a verir. Sender'lar limiter'a dokunmaz. 429 geldiğinde limit yalnızca düşürülür.
 - **Alternatifler:**
   - Tek lock ile iki kanal: kanallar birbirine bağlanır, biri diğerini bloklar.
   - Havuz bağlantısında lock: bağlantı geri verilince lock beklenmedik şekilde kaybolur ya da sızar.
@@ -293,6 +295,16 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 - **Sonuçlar / kabul edilen riskler:** Go ile TS sayaçları birbirinden ayrışabilir; iki taraf aynı sınır değerleriyle test edilir (`web/src/__tests__/smsUnits.spec.ts`), ama ortak bir fixture yoktur. `unsupported_criteria` sunucuda saklanmadığı için (D-21) yalnızca üretimden hemen sonra görünür, sayfa yenilenince kaybolur. Kimlik doğrulama yoktur (D-21); arayüz başlığında demo notu vardır.
 
 ---
+
+## Doğrulanmamış varsayımlar
+
+Kararların dayandığı ama test edilmemiş ya da edilemeyen noktalar. Ayrıntı ve test sonuçları: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
+- **Gerçek Claude API (D-04, D-20):** Anthropic arka ucu yalnızca yerel bir test sunucusu ve kayıtlı bir SSE fixture'ı ile sınandı. Prompt'ların gerçek modeldeki davranışı, `tool_choice` ve Türkçe metin kalitesi doğrulanmadı.
+- **Provider tarafında ≤100/s (D-10):** Gönderen taraftaki sınır kesindir. Provider'da da ≤100/s görülmesi, kapıdan varışa kadarki gecikmenin 50 ms'den az oynamasına bağlıdır. Ağ dalgalanması, CPU kısıtlaması ve VM duraklaması altında denenmedi.
+- **Lock devri (D-10, D-17):** Eski sahip yalnızca canlı bir süreçken sınandı. Donmuş bir süreç, uzun bir GC duraklaması veya durmuş bir monotonik saat denenmedi. FIN'siz bir ağ kopması (~25 sn keepalive) da simüle edilmedi.
+- **SSE ve proxy (D-14):** nginx arkasındaki SSE yalnızca elle bir duman testiyle denendi. Uzun bir model çağrısında proxy'nin boşta kalma timeout'u test edilmedi; akışta heartbeat yorumu yoktur.
+- **Ölçek (D-02, D-08):** Onayın bellekte render edilmesi ve metriklerin her scrape'te veritabanından okunması binlerce alıcı için tasarlandı; yüz binler için ölçülmedi.
 
 ## Açık sorular / sonraya bırakılanlar
 

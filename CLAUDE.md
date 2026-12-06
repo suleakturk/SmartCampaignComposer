@@ -11,7 +11,7 @@ Shape: Go backend (`api`, `worker`, `mock-provider`, one-shot `migrate` and `see
 
 ## Stack
 
-Go 1.27, pgx v5, goose (embedded migrations), PostgreSQL 17, Claude API (model `claude-sonnet-5-5`, planned SDK `anthropic-sdk-go`, not added yet), Vue 3.5 + Pinia + Vite + TypeScript + Vitest + ESLint, golangci-lint v2.15.0, Docker Compose. Versions and the Docker fallback for missing local tools are in the `Makefile`.
+Go 1.27, pgx v5, goose (embedded migrations), PostgreSQL 17, Claude API (model `claude-sonnet-5-5`, SDK `anthropic-sdk-go` v1.84.0, added in Phase 5), Vue 3.5 + Pinia + Vite + TypeScript + Vitest + ESLint, golangci-lint v2.15.0, Docker Compose. Versions and the Docker fallback for missing local tools are in the `Makefile`.
 
 ## Where things live (one responsibility per file)
 

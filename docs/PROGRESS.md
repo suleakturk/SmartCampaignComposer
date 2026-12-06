@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after commit `f47b81f`. **Phase 8 (frontend) is done, committed and pushed (`f47b81f`), CI green. Phase 9 has not started.**
+Last updated: 2026-12-06, on top of commit `0a63e93`. **Phase 9 (delivery) is done and verified on a clean copy, but not committed.** All phases 0–9 are complete.
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `f47b81f` "feat: implement campaign frontend (phase 8)" (Phase 8) |
-| Working tree | Clean after `f47b81f` (only this status update since) |
-| Remote `origin/main` | `origin/main` is at `f47b81f` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 8 commit is pushed |
+| Last commit | `0a63e93` "docs: record phase 8 commit and CI result in progress" (Phase 8 code is `f47b81f`) |
+| Working tree | Phase 9 changes, **not committed**: new `README.md`, `ai-sessions/`; modified `DECISIONS.md`, `CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_PLAN.md`, `docs/PROGRESS.md` |
+| Remote `origin/main` | `origin/main` was at `0a63e93` at the start of Phase 9 (checked with `git fetch` and `git rev-parse` on 2026-12-06) |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified. **Phase 8 (`f47b81f`): observed on 2026-12-06** through the public GitHub API, run #16 (id 47649636455, event `push`): `success`; all four jobs `success`: Frontend (lint, typecheck, test, build) 33 s, Go (build, vet, lint, unit + integration) ~3 min, Docker images and compose config ~1 min 46 s, End-to-end ~4 min 19 s. Only job statuses were read, not the logs, so the Vitest count on the runner is not verified |
 
@@ -35,6 +35,7 @@ Commits so far:
 | `42b6b69` | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
 | `5b2779e` | `docs/PROGRESS.md`: Phase 7 commit and CI result recorded |
 | `f47b81f` | Phase 8: frontend (43 files: 7 modified, 36 new) |
+| `0a63e93` | `docs/PROGRESS.md`: Phase 8 commit and CI result recorded |
 
 ## Phase status
 
@@ -49,7 +50,7 @@ Commits so far:
 | 6. Campaign service and API | Done | `2a1c6c5` |
 | 7. End-to-end reliability | Done, CI green | `42b6b69` |
 | 8. Frontend | Done | `f47b81f` |
-| 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
+| 9. Delivery (README, final decisions, `ai-sessions/`) | Done, verified on a clean copy | not committed |
 
 ## Completed work
 
@@ -134,7 +135,32 @@ Commits so far:
 - **Type note:** `web/tsconfig.vitest.json` (outside the Phase 8 boundary) has `"lib": []` and only Node types, so `window` and DOM element types do not type-check in files it covers (all of `src`). `lib/hash.ts` reaches the location through a small typed wrapper and tests cast elements instead of touching the config.
 - Go code, migrations, `build/`, `Makefile`, CI and `web/package.json` are unchanged.
 
+### Phase 9: delivery
+- `README.md` (English, at the user's request before commit; first written in Turkish): demo warning (no authentication, not for real user data or real message sending; Phase 6 requirement), one-command setup and ports, usage walk-through, chaos settings, configuration, architecture summary, requirement → solution table with decision ids, test commands, limitations and what is not verified (real Claude API above all), document map.
+- `DECISIONS.md`: final-status note; the superseded statements in D-10 (`rate.Every(10ms)`, heartbeat `SELECT 1`) are marked in place and pointed at the Phase 4 changes; new section "Doğrulanmamış varsayımlar" (real Claude API, provider-side ≤100/s, lock handover under a frozen process, SSE behind a proxy, scale). No decision changed, no new decision.
+- `ai-sessions/`: `export_sessions.py` converts the Claude Code transcripts (`~/.claude/projects/<project>/*.jsonl` and the one subagent transcript) into Markdown in their original order: user prompts, assistant text, tool calls with their full input and tool results (results cut at 2,500 characters; inputs were first cut at 3,000 and are now kept whole after the fidelity check), compaction summaries and notifications. Dropped: system prompts, harness attachments (environment, account and organisation ids, `<system-reminder>` blocks) and thinking blocks (stored only as encrypted signatures with empty text). Scrubbed: the developer's name, GitHub login and local user name (terms passed on the command line, never written to the repo), every e-mail outside a fixture allow-list (two real addresses found), key and token shapes (no real key found; the fake `sk-ant-secret-value` from `internal/config` tests is kept on purpose), claude.ai artifact share links (the case document link). `--check` rescans the output. Seven sessions (01–07), plus `ai-sessions/README.md` and `INDEX.generated.md`. No session was invented or completed; session 07 (this one) ends at the moment of export.
+- Small doc fixes approved by the user: `CLAUDE.md` stack line (SDK added in Phase 5), `docs/ARCHITECTURE.md` status line, §2 diagram (claim and pre-send on the lock session, start gate) and directory list (`ratelimit`, `dispatch`), this file's stale Phase 3 note.
+- Pre-commit fixes requested by the user after the Phase 9 report: README translated to English; export script keeps tool inputs whole; session 07 re-exported after the Phase 9 report; developer's name removed from `docs/PROJECT_CONTEXT.md`; export fidelity checked against the raw transcripts (per session, the counts of user messages, assistant text blocks, tool calls and tool results match) and the format compared with the case's `/export` requirement (documented in `ai-sessions/README.md`). These changes touch documents and the export script only; the clean-copy verification below was not rerun for them.
+- No Go, TypeScript, migration, compose, Makefile or CI change.
+
 ## Test results
+
+Phase 9 verification on 2026-12-06. The clean copy was made from exactly the files git tracks or would track (`git ls-files -co --exclude-standard`, so no `.env`, no `node_modules`) in a scratch directory. Before it, the compose volume `smartcampaigncomposer_pgdata` and the tool caches `scc-gomod`, `scc-gobuild`, `scc-golangci`, `scc-web-node-modules` were deleted (user approved), and the images were rebuilt with `--no-cache`. Local Go and golangci-lint are absent and local Node is 20, so every `make` target ran in Docker (`make toolchain`).
+
+| Command (in the clean copy) | Result |
+|---|---|
+| `docker compose build --no-cache` then `docker compose up -d` | exit 0 (build 2 min 33 s, start 13 s); `migrate` applied 3 `scc` + 1 `provider` migrations; `seed` loaded 5,000 users (815 cart abandoners in 30 days); `api`, `worker`, `mock-provider` healthy |
+| `curl` health endpoints | api `/readyz` 200 (database, migrations, llm_config ok); worker `/readyz` 200 (database, dispatchers ok); mock-provider `/healthz` 200; `/api/v1/info` through nginx (`:3000`) 200 with `auth: none`, `demo: true`, `llm_provider: mock`; `/api/v1/health/delivery` 200 (`unknown`, lock owner shown on both channels) |
+| Browser smoke test at `http://localhost:3000` (built-in browser, mock model, chaos off) | created a campaign with the README's example brief; segment: 270 matched, e-mail 190/71/8/1, SMS 180/76/11/3; content streamed over SSE through nginx (version 1, GSM-7 32/160); preview 0 violations, SMS GSM-7/UCS-2 150/30; approval dialog → "370 mesaj kuyruğa alındı"; dashboard "370 gönderildi · 0 başarısız", stream ended, both channels "Sağlıklı", lock owner shown. API `/metrics` then showed `scc_deliveries_total` sent 190 e-mail + 180 SMS |
+| `make test` | **exit 0**, 4 min 7 s; 19 Go packages ok, 9 without test files; **Vitest 13 files, 104 tests passed** |
+| `make check` | **exit 0**, 7 min 34 s; golangci-lint **0 issues**; build ok; same Go and Vitest results; compose config ok; test inventory lists the same 9 packages without tests |
+| `go test -race -count=1 -tags integration -json ./...` (same container setup as `make test-integration`, counted from the JSON events) | **305 top-level tests, 586 subtests, 0 failures, 0 skips** (same as Phase 6; no Go code changed since) |
+| `python3 -I ai-sessions/export_sessions.py --check --out ai-sessions --redact …` | `check: OK` (no e-mail outside the allow-list, no key shape, no share link, none of the redacted terms) |
+
+What Phase 9 verification does **not** prove: `make test-e2e` was not rerun (no code changed; its last run is Phase 8's CI); the Docker *base* images (`golang`, `node`, `nginx`, `postgres`, `alpine`) were already pulled, so a first pull on a new machine was not timed; the clean copy is not a `git clone` of a pushed commit (the Phase 9 files are uncommitted), so GitHub Actions has not run on it; the real Claude API was not used (user's instruction); the smoke test did not try chaos, cancellation, reconnects or a slow model; the export script has no automated test, its output was checked by the `--check` scan and by reading samples, not line by line; the volume `smartcampaigncomposer-1_pgdata` (a different compose project name) was left untouched.
+
+### Phase 8 test results (historical)
+
 
 Phase 8 runs on 2026-12-06 against the Phase 8 tree later committed as `f47b81f`:
 
@@ -248,14 +274,16 @@ Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovi
 Decisions and work that are not done:
 - **Whole-campaign rejection on one over-limit recipient** (approval step 4, ARCHITECTURE §6): kept as designed. Skipping and reporting that recipient instead is an open product question (`DECISIONS.md`, open questions).
 - Open questions from `DECISIONS.md`: pause/resume and manual re-send, delivery webhooks, background approval job (`approving` state), quiet hours and İYS checks, at-most-once mode for providers without idempotency.
-- The compose stack of the Phase 8 smoke test was stopped with `docker compose down` (database volume kept).
-- `README.md` and `ai-sessions/` do not exist (Phase 9). The case requires both; every session export must be scrubbed of keys and personal data.
+- **Phase 9 is not committed.** The user commits and pushes; CI has not run on it.
+- **`ai-sessions/07-…` ends at the last export**, which ran after the Phase 9 report and the pre-commit fixes; only the closing reply after the export command is missing (a session cannot export itself after it ends). Re-running `export_sessions.py` later would add it; the redaction terms must be passed again.
+- Only the Claude Code sessions stored on this machine are exported; any conversation outside them is not in `ai-sessions/` and was not recreated.
+- The repository URL in this file and in `docs/PROJECT_CONTEXT.md` contains the GitHub login (it is the public repository address, kept on purpose). The developer's full name was removed from `docs/PROJECT_CONTEXT.md` (§7, "Git identity" row) before the Phase 9 commit.
 - `docs/PROJECT_CONTEXT.md` §6 to §8 still say Phase 2 is uncommitted and next. It is a historical hand-over; this file is authoritative for status. It was not rewritten, by instruction.
 
 Not verified:
 - CI job logs (test counts and skips on GitHub); only job statuses were read. Whether the code commits would pass alone is inferred from the next green run, not observed.
 - The real Claude API: `anthropic-sdk-go` is now in `go.mod` and tested against a local fake server only (see Phase 5 test results).
-- A full `docker compose up` of every service was run once, by hand, in Phase 8 (smoke test above); it is not automated, and `make test` on a clean checkout (Phase 9) has not been done.
+- The full `docker compose up` stack is checked only by hand (Phase 8 and Phase 9 smoke tests); there is no automated browser or full-stack test.
 
 ## Known technical limitations and debt
 
@@ -314,7 +342,7 @@ Phase 4:
 Phase 3:
 - **Counters, the per-key request numbers and chaos rules live in memory** and vanish on restart or `POST /admin/reset`. Only `idempotency_records` is persistent. After a restart `nth_request_for_key` starts again at 1 for an existing key.
 - **Chaos determinism is per key, not global.** For a given seed, key and attempt number the decision is always the same, but the numbering of *concurrent* requests with the same key follows arrival order, delays use the real clock, and window 429s depend on real time. Only the sliding window is tested with a fake clock.
-- **The mock provider is a single instance by design, and its rate-limit window is per process.** Two instances with `PROVIDER_RATE_LIMIT=100` would together accept up to 200 requests per second per channel, and `/admin/stats` would not sum them. Compose runs one instance, but nothing enforces it. The 100 messages/second/channel guarantee belongs to the sender (per-channel advisory lock and single pacer, Phase 4, not implemented yet); the provider window only cross-checks it. No test measures multi-instance throughput. Recorded in `ARCHITECTURE.md` §7.8 and `DECISIONS.md` D-12.
+- **The mock provider is a single instance by design, and its rate-limit window is per process.** Two instances with `PROVIDER_RATE_LIMIT=100` would together accept up to 200 requests per second per channel, and `/admin/stats` would not sum them. Compose runs one instance, but nothing enforces it. The 100 messages/second/channel guarantee belongs to the sender (per-channel advisory lock, single pacer and start gate, implemented in Phase 4); the provider window only cross-checks it. No test measures multi-instance throughput. Recorded in `ARCHITECTURE.md` §7.8 and `DECISIONS.md` D-12.
 - **The per-key lock is in-process.** Across several provider processes only the database arbitrates (tested with two `Server` instances on one database, not with two OS processes). A race loser there briefly occupies a window slot before releasing it, so a concurrent duplicate can still be throttled for an instant when the window is nearly full.
 - **Window admissions are counted before chaos** (a request that then gets a chaos 5xx still used a slot, like a real provider would see it). `window_throttled` and `chaos_*` counters are not persistent.
 - **Request size and format limits are the mock's own** (64 KiB body, 255-character key, no SMS length check, `to` must match the E.164 or e-mail pattern and not be padded). The real worker (Phase 4) has not been run against them.
@@ -334,8 +362,6 @@ Phase 2:
 
 Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 9, delivery
+## Next
 
-Scope from the Phase 9 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `README.md`, the final `DECISIONS.md`, `ai-sessions/`. Verification: `docker compose up` and `make test` on a clean checkout. The README must state that the API is a demo without authentication, not meant for real user data or real message sending (user requirement, Phase 6). `ai-sessions/` exports must be scrubbed of keys and personal data.
-
-Phase 8 is committed and pushed (`f47b81f`); do not start Phase 9 until the user explicitly approves it.
+All phases in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md) are done. Remaining steps belong to the user: review and commit Phase 9, push, and check the CI run. Nothing else is planned; the open questions in `DECISIONS.md` are out of the case scope.
