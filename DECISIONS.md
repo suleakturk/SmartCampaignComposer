@@ -166,7 +166,7 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
   - Geçici hataları da kaydetmek: retry'lar sonsuza kadar aynı 5xx'i alır.
   - At-most-once: mesaj kaybı.
 - **Gerekçe:** At-least-once deneme ve idempotent alıcı birleşince fiilen tek gönderim elde edilir. Kabul ile kayıt aynı commit'te olduğu için arada tutarsız bir durum oluşamaz.
-- **Doğrulama:** `tests/e2e/ack_loss_test.go` (ARCHITECTURE §7.8): kabul edildikten sonra yanıtı kaybolan istek, ardından worker'ın çöktüğü lease devri, eşzamanlı aynı key ve 2.000 mesajlık chaos koşusu. Hepsinde provider'da key başına tek kabul olduğu assert edilir.
+- **Doğrulama:** `tests/e2e` (ARCHITECTURE §7.8, Faz 7): kabul edildikten sonra yanıtı kaybolan istek, ardından SIGKILL ile çöken worker sürecinden sonraki lease devri, eşzamanlı aynı key (`ack_loss_test.go`) ve 2.000 mesajlık chaos koşusu (`bulk_test.go`). Hepsinde provider'da key başına tek kabul olduğu assert edilir.
 - **Sınır:** Garanti provider'ın idempotency desteğine dayanır. Desteklemeyen provider için kanal bazında at-most-once modu gerekir (MVP dışı).
 - **Faz 3'te eklenenler (aynı kararın uygulaması, bkz. ARCHITECTURE §7.8 ve §10):**
   - **Payload hash yalnızca provider tarafındadır.** İstemciden hash (`X-Payload-Hash`) kabul edilmez. Provider ayrıştırıp doğruladığı isteği kanonik JSON'a çevirir (`channel, to, subject, body, sms_encoding`) ve SHA-256 alır; alan sırası ve boşluk sonucu değiştirmez. Worker hash göndermez. Önceki metin worker'ın bu header'ı göndereceğini söylüyordu; kaldırıldı, çünkü istemcinin hash'ine güvenmek idempotency çakışma tespitini istemcinin dürüstlüğüne bağlardı.

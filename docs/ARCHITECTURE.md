@@ -76,7 +76,7 @@ internal/
   httpapi/      handler'lar, SSE yardımcıları, hata modeli
   health/       liveness/readiness, gönderim sağlığı penceresi
 migrations/     scc/  provider/
-tests/e2e/      compose üzerinde uçtan uca güvenilirlik testleri
+tests/e2e/      uçtan uca güvenilirlik testleri: gerçek api/worker/mock-provider binary'leri süreç olarak, test başına izole DB'ler
 web/
 docs/
 ```
@@ -617,14 +617,16 @@ Hiç denenmeden süresi dolan mesajlar da aynı nedeni alır. `attempt_count = 0
 - **Eşzamanlı aynı key:** Aynı süreçte anahtar başına kilit, kopyaları ilk istek bitene kadar bekletir; sonra kayıttan replay alırlar ve pencereye hiç girmezler. Birden çok provider sürecinde (testte iki `Server` ile simüle edilir) karar veritabanındadır: ikinci `INSERT` unique index üzerinde ilk transaction'ın bitmesini bekler, çakışma alır, ilk sonucu replay eder ve aldığı pencere slotunu geri verir. Ayrı bir "processing" durumuna ve 409'a gerek kalmaz.
 - **Chaos determinizmi:** Oran tabanlı kararlar paylaşılan bir rastgele akıştan değil, `SHA-256(seed | idempotency key | o key için istek numarası)` değerinden türetilir. Aynı seed ve aynı key için her denemenin sonucu, isteklerin araya girme sırasından bağımsız olarak aynıdır. Deterministik olmayan kısımlar: (a) **aynı key'li eşzamanlı** isteklerde "kaçıncı istek" numarası varış sırasına göre verilir; (b) gecikmeler gerçek saatle beklenir, yani süreye bağlı timeout sonuçları makineye göre değişebilir; (c) pencere 429'u gerçek zamana bağlıdır ve chaos kararından ayrıdır; (d) istek sayaçları bellektedir, süreç yeniden başlayınca ya da `/admin/reset` ile sıfırlanır.
 - **Tek instance (bilinçli MVP sınırı):** Mock provider **tek süreç** olarak çalışır; compose'ta tek servistir ve ölçeklenmez. Kayan pencere, istatistik sayaçları, istek numaraları ve chaos kuralları süreç belleğindedir. Birden çok instance çalışırsa her biri kendi `PROVIDER_RATE_LIMIT`'ini uygular (kanal başına toplam, instance sayısı × limit olur) ve `/admin/stats` toplamı vermez. Süreçler arasında paylaşılan tek şey `idempotency_records` tablosudur ve yalnızca tekrar/çakışma kararını verir, hız sınırını değil. Rate limiter bilerek PostgreSQL'e taşınmadı: gerçek bir provider limitini kendisi uygular, mock'un görevi gönderen tarafı sınamaktır.
-- **Kanal başına 100/s garantisi nerede:** Garanti **gönderen tarafta** verilir: kanal başına tek advisory lock sahibi dispatcher ve tek pacer (§7.1–7.2, D-10; Faz 4'te uygulanacak, henüz kodda yok). Provider'ın kayan penceresi bu garantinin yerine geçmez, onu bağımsız olarak sınayan bir kontroldür (Faz 7: her 1 saniyelik pencerede ≤100). Bu sınama yalnızca tek provider instance'ı ile anlamlıdır. Lock devri sırasındaki kısa üst üste binme (§7.1) Faz 4'te test edilecektir.
+- **Kanal başına 100/s garantisi nerede:** Garanti **gönderen tarafta** verilir: kanal başına tek advisory lock sahibi dispatcher ve tek pacer (§7.1–7.2, D-10; Faz 4'te uygulandı). Provider'ın kayan penceresi bu garantinin yerine geçmez, onu bağımsız olarak sınayan bir kontroldür (Faz 7: her 1 saniyelik pencerede ≤100, aşağıda 8. madde). Bu sınama yalnızca tek provider instance'ı ile ve provider limiti gönderenin limitinden **yüksek** tutulduğunda anlamlıdır: `PROVIDER_RATE_LIMIT=100` iken pencere sınırı provider'ın kendisi uygular ve saniye başına sayım her durumda ≤100 çıkar. Lock devri sırasındaki kısa üst üste binme (§7.1) Faz 4'te `internal/dispatch` entegrasyon testleriyle sınandı.
 - **İstek numarası:** Bir key için, geçerli biçimde ayrıştırılmış her istek sayılır (replay'ler ve pencere 429'ları dahil). `nth_request_for_key: 1` bu yüzden "bu key'in ilk isteği"dir.
 - **Tekrar istek ilk sonucu döner:** Kaydedilen nihai yanıt (200 veya 400, gövde ve `provider_message_id` dahil) birebir döner.
 - **Gerçek provider notu:** Gerçek bir entegrasyonda provider'ın idempotency desteği yoksa bu garanti kurulamaz. O durumda kanal bazında "belirsizse retry etme" (at-most-once) modu gerekir (MVP dışı).
 
-**"Kabul edildi, yanıt kayboldu" senaryosunda duplicate olmadığını gösteren test akışı** (`tests/e2e/ack_loss_test.go`):
+**"Kabul edildi, yanıt kayboldu" senaryosunda duplicate olmadığını gösteren test akışı** (`tests/e2e`, Faz 7; adımlar 1–6 `ack_loss_test.go`, 7 `bulk_test.go`, 8 `rate_test.go`):
 
-1. **Kurulum:** mock LLM, gerçek Postgres, worker (`SEND_TIMEOUT=300ms`, `RETRY_BASE=50ms`), mock provider (chaos rastgele oranları kapalı). Provider'a deterministik kural yüklenir: `POST /admin/chaos/rules` gövdesi `{match: {nth_request_for_key: 1}, action: "drop_after_accept", delay: "1s"}`.
+Ortam: `TestMain` `cmd/api`, `cmd/worker` ve `cmd/mockprovider`'ı `-race` ile derler; her test kendi `scc` ve `provider` veritabanlarını açar (`pgtest`) ve binary'leri boş portlarda, yalnızca verilen ortam değişkenleriyle işletim sistemi süreci olarak başlatır. Kampanya API üzerinden kurulur (oluştur, segmenti ve içeriği elle kaydet, onayla; `LLM_PROVIDER=mock`, model çağrılmaz). Bir süreç SIGTERM ile sıfır dışı çıkış kodu verirse ya da çıktısında veri yarışı raporu varsa test başarısız olur. Testler `integration` ve `e2e` build tag'lerini ister ve `make test-e2e` ile çalışır (`make check`'in parçası değildir; CI'da ayrı job). `docker compose`, nginx ve ağ katmanı bu testlerin kapsamında değildir.
+
+1. **Kurulum:** gerçek Postgres, worker (`SEND_TIMEOUT=300ms`, `RETRY_BASE=50ms`), mock provider (chaos rastgele oranları kapalı). Provider'a deterministik kural yüklenir: `POST /admin/chaos/rules` gövdesi `{match: {nth_request_for_key: 1}, action: "drop_after_accept", delay: "1s"}`.
 2. Tek alıcılı bir kampanya oluşturulur ve onaylanır, ardından delivery'nin `id`'si (K) alınır.
 3. **Beklenen akış:**
    - Deneme 1: provider K'yı kabul eder ve commit eder, yanıtı 1 saniye geciktirir. Worker 300 ms'de timeout alır. `delivery_attempts[1].outcome='ambiguous'`, `error_count=1`, `status='retry_scheduled'`.
@@ -634,9 +636,11 @@ Hiç denenmeden süresi dolan mesajlar da aynı nedeni alır. `attempt_count = 0
    - Provider: K için `idempotency_records` satır sayısı = 1. Alıcıya ait `outcome='accepted'` mesaj sayısı = 1.
    - Provider istek sayacı K için 2 (gerçekten iki istek geldi), kabul sayacı 1.
    - `attempt_count=2`, kampanya `completed`.
-5. **Varyant A, worker çökmesi:** Deneme 1 yolda iken worker'ın context'i iptal edilir (süreç ölümünü simüle eder, sonuç yazılmaz). Lease (testte 1 saniye) dolar ve ikinci bir worker satırı claim eder. Assert: önceki deneme `lease_expired` olarak kapanır, ikinci deneme `replayed`, provider kabul sayısı 1.
-6. **Varyant B, eşzamanlı aynı key:** Provider handler'ına aynı K ile 20 eşzamanlı istek gönderilir. Assert: tek kayıt, 20 yanıtın gövdeleri ve `provider_message_id`'leri aynı.
-7. **Toplu varyant:** 2.000 delivery, chaos açık (`drop_after_accept` %10, 5xx %5, 429 %5). Assert: tüm delivery'ler terminal durumda; provider'da `count(*) = count(DISTINCT idempotency_key)`; her `(campaign, user, channel)` için en fazla 1 kabul; `sent` sayısı == provider kabul sayısı.
+5. **Varyant A, worker çökmesi:** Provider deneme 1'i kabul edip commit eder ve yanıtı 30 saniye tutar (`SEND_TIMEOUT=2s`, `LEASE_DURATION=3s`). Kayıt provider DB'sinde görülür görülmez worker süreci **SIGKILL** ile öldürülür; test, satırın hâlâ `in_flight` ve denemenin açık olduğunu (yani worker'ın sonuç yazamadığını) assert eder. Ardından ikinci bir worker süreci başlatılır; kanal kilidini alır, devir beklemesinden sonra süresi dolan satırı claim eder. Assert: önceki deneme `lease_expired` olarak kapanır, ikinci deneme `replayed`, `attempt_count=2`, provider'da 2 istek ve 1 kabul, kampanya `completed`.
+   *Önceki metin* worker'ın context'inin iptal edilmesini öneriyordu. Faz 4'ten (D-17, D-18) beri context iptali bir çökmeyi taklit etmez: başlamış istekler bitirilip kaydedilir, başlamamış rezervasyonlar geri alınır. Bu yüzden gerçek süreç ölümü kullanılır.
+6. **Varyant B, eşzamanlı aynı key:** Çalışan provider binary'sine aynı K ve aynı payload ile 20 eşzamanlı istek gönderilir. Assert: tek kayıt, 20 yanıtın gövdeleri bayt bayt aynı, yalnızca biri `Idempotent-Replay` taşımıyor, provider istek sayacı 20 ve kabul sayacı 1, pencereye yalnızca 1 giriş.
+7. **Toplu varyant:** 1.000 müşteri × 2 kanal = 2.000 delivery, iki worker süreci, chaos açık (`drop_after_accept` %10, 5xx %5, 429 %5, sabit `CHAOS_SEED`). Assert: kampanya `completed` ve tüm delivery'ler `sent`; her delivery için provider istek sayısı ≤ `attempt_count` ve en fazla 1 kabul; `sent` delivery'nin `provider_message_id`'si provider kaydıyla aynı; provider'da `count(*) = count(DISTINCT idempotency_key)`, her `(channel, recipient)` için en fazla 1 kabul, kampanyaya ait olmayan key yok; `sent` sayısı == provider kabul sayısı; üç chaos türü de gerçekten oluştu ve kesilen her bağlantıdan sonra replay geldi.
+8. **Hız sınırı provider tarafında:** 1.500 müşteri × 2 kanal, tek worker (`RATE_LIMIT_PER_CHANNEL=100`), provider limiti **1.000** (provider hiçbir şeyi reddetmez, gönderenin hızını ölçer). Assert: her kanal için her takvim saniyesinde provider'a giren yeni istek ≤100 (provider sayacı) ve provider'daki kabul zamanlarına göre her kayan 1 saniyelik pencerede ≤100; tepe değer ≥50 (test gerçekten yük altında koştu); `window_throttled = 0`. İkinci koşu compose ayarıyla aynıdır (provider limiti tam 100): her mesajın bir kez gittiği assert edilir, `window_throttled` yalnızca loglanır, çünkü gönderenin provider tarafındaki sınırı ağ gecikmesindeki dalgalanmaya bağlıdır (§7.2).
 
 ## 8. LLM katmanı
 
@@ -835,7 +839,7 @@ Hata gövdesi her zaman `{"error":{"code":…,"message":…}}`. `to` doğrulamas
 | Unit | segment validator/derleyici (injection denemeleri dahil), SMS encoding/birim, şablon, retry kararı (tablo bazlı: sayaçlar, `Retry-After` sınırı, deadline), pacer (sahte saat) |
 | LLM | Mock senaryolar: onarım başarısı, onarım tükenmesi, bozuk JSON, timeout, stream fixture'ı |
 | Entegrasyon (Postgres) | Onay tx (çift onay, versiyon uyuşmazlığı, rollback, adres kovaları), snapshot trigger'ı (payload korunur, operasyonel alanlar serbest, kolon kapsaması, §4.5), pre-send tx'in tüm dalları, deadline sweeper, iptal tablosu, claim/lease/fencing, iki worker ile advisory lock devri |
-| E2E | §7.8'deki ack-loss senaryoları (`provider_requests ≤ attempt_count`); toplu chaos koşusu; provider tarafında her 1 saniyelik pencerede ≤100 istek |
+| E2E (`tests/e2e`, gerçek binary'ler süreç olarak) | §7.8'deki ack-loss senaryoları (`provider_requests ≤ attempt_count`), SIGKILL ile worker çökmesi, eşzamanlı aynı key; toplu chaos koşusu; provider tarafında her takvim saniyesinde ve her kayan 1 saniyelik pencerede ≤100 istek |
 | Frontend | Vitest: birim sayacı, kova tablosu, SSE store'u, onay akışı, başarısızlık nedeni kırılımı |
 
 **Komutlar:**
@@ -843,11 +847,13 @@ Hata gövdesi her zaman `{"error":{"code":…,"message":…}}`. `to` doğrulamas
 - `make go-test`: yalnızca Go unit testleri (DB gerekmez).
 - `make test-integration`: Go unit + `integration` build tag'li testler. Her test `TEST_DATABASE_URL` sunucusunda kendine ait, migrate edilmiş geçici bir veritabanı açar ve test bitince siler. Değişken yoksa testler **atlanmaz, başarısız olur**.
 - `make lint`: `golangci-lint` + `eslint` + `vue-tsc`.
+- `make test-e2e`: `tests/e2e` (`integration` + `e2e` tag'leri, `-race`): binary'leri derler ve süreç olarak compose Postgres'e karşı çalıştırır. Birkaç dakika sürer; `make test` ve `make check`'e dahil değildir. `make e2e-lint` aynı paketi `go vet` ve `golangci-lint` ile denetler (genel lint `integration` tag'iyle çalıştığı için e2e dosyalarını görmez).
 
 **CI** (GitHub Actions) Faz 0'dan itibaren şu adımları **gerçekten** çalıştırır:
 - Go: `go build ./...`, `go vet ./...`, `golangci-lint`, `go test -race ./...`.
 - Frontend: `npm ci`, `eslint`, `vue-tsc`, `vitest run`, `vite build`.
 - Compose dosyası doğrulaması ve Docker image build'leri.
+- E2E (Faz 7'den itibaren ayrı job): `make e2e-lint`, `make test-e2e`.
 
 Henüz testi olmayan paketler `go test` çıktısında `[no test files]` olarak görünür ve CI özetinde **"test yok"** diye listelenir. Boş veya içeriksiz testlerle kapsam varmış gibi gösterilmez. Hangi alanın hangi fazda test kazanacağı [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md)'de yazılıdır.
 

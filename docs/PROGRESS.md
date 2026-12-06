@@ -2,16 +2,16 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after commit `2a1c6c5`. **Phase 6 is done, committed and pushed; Phase 7 has not started.**
+Last updated: 2026-12-06, after Phase 7. **Phase 7 is done in the working tree and not committed; Phase 8 has not started.** The last commit is `7ab5fc7` (docs, records Phase 6); the last code commit is `2a1c6c5` (Phase 6).
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `2a1c6c5` "feat: implement campaign API and approval workflow" (Phase 6) |
-| Working tree | Clean after `2a1c6c5` (only this status update since) |
-| Remote `origin/main` | `origin/main` is at `2a1c6c5` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 6 commit is pushed |
+| Last commit | `7ab5fc7` "docs: record phase 6 commit in progress"; last code commit `2a1c6c5` "feat: implement campaign API and approval workflow" (Phase 6) |
+| Working tree | **Phase 7 not committed**: new `tests/e2e/` (4 files); modified `Makefile`, `.github/workflows/ci.yml`, `docs/ARCHITECTURE.md`, `DECISIONS.md`, `docs/DEVELOPMENT_PLAN.md`, `docs/PROGRESS.md` |
+| Remote `origin/main` | The local tracking ref `origin/main` is at `7ab5fc7` and `main` is not ahead of it (`git status -sb` and `git rev-parse` on 2026-12-06, no new `git fetch`): Phases 0–6 are pushed according to that ref. Phase 7 is not committed |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed.** On 2026-12-06 the GitHub API answered `Not Found` for the repository's workflow runs (the repository is probably no longer public), so CI status for `2a1c6c5` is unknown |
 
@@ -31,6 +31,8 @@ Commits so far:
 | `1b6289e` | Phase 5: LLM layer (19 files: 6 modified, 13 new in `internal/llm`) |
 | `1f8b67d` | `docs/PROGRESS.md`: Phase 5 commit recorded |
 | `2a1c6c5` | Phase 6: campaign service, API, health and metrics (35 files: 14 modified, 21 new) |
+| `7ab5fc7` | `docs/PROGRESS.md`: Phase 6 commit recorded |
+| not committed | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
 
 ## Phase status
 
@@ -43,7 +45,7 @@ Commits so far:
 | 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
 | 5. LLM layer | Done | `1b6289e` |
 | 6. Campaign service and API | Done | `2a1c6c5` |
-| 7. End-to-end reliability | Not started | |
+| 7. End-to-end reliability | Done, not committed | not committed |
 | 8. Frontend | Not started | |
 | 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
 
@@ -106,7 +108,47 @@ Commits so far:
 - **Requirement for Phase 9 (user, 2026-12-06): the README must state clearly that the API is for demonstration, has no authentication, and is not designed for real user data or real message sending.** The API deliberately has no authentication (case-study scope).
 - Deviations from the approved plan: none in scope. Worth knowing: a bug found by the new tests was fixed in the same phase (`LockOwner` read `pg_locks` for the whole cluster instead of the current database; `AppliedVersion` failed on a database without the goose table).
 
+### Phase 7: end-to-end reliability
+- `tests/e2e` (build tags `integration` and `e2e`): `TestMain` builds `cmd/api`, `cmd/worker` and `cmd/mockprovider` with `-race`; every test opens its own `scc` and `provider` databases (`pgtest`) and starts the binaries as operating-system processes on free ports with an explicit environment (nothing inherited). A process that exits non-zero after SIGTERM or prints a data race report fails the test. Campaigns are built through the HTTP API (create, save segment and content by hand, approve; `LLM_PROVIDER=mock`, the model is not called). Customers are inserted with SQL (city `testkent`, valid addresses, both consents).
+  - `harness_test.go`: build, process start/stop/SIGKILL, stack (provider, API, workers), API and provider admin helpers, `checkNoDuplicates` (per delivery: provider requests ≤ `attempt_count`, ≤ 1 acceptance, `provider_message_id` matches; across the provider: one record per key, ≤ 1 acceptance per channel and recipient, no key outside the campaign, acceptances = sent), `checkPerSecond` (provider's per-calendar-second admissions and a sliding 1 s window over acceptance times).
+  - `ack_loss_test.go`: timed-out acceptance replayed (§7.8 steps 1–4); worker process killed with SIGKILL while its accepted request is open, second worker finishes with `lease_expired` + `replayed`; 20 concurrent requests with one key against the provider binary.
+  - `bulk_test.go`: 2,000 deliveries, two workers, chaos 10 % drop-after-accept, 5 % 5xx, 5 % 429.
+  - `rate_test.go`: 3,000 deliveries against a provider limit of 1,000 (measures the sender), and 2,000 against a provider limit of exactly 100 (correctness only).
+- `Makefile`: new `e2e-lint` (go vet + golangci-lint with both tags on `./tests/e2e/...`) and `test-e2e` (`-race -count=1 -timeout 20m -v`, starts the compose Postgres). Existing targets are unchanged; `make check` does not run e2e.
+- `.github/workflows/ci.yml`: new `e2e` job (`make e2e-lint`, `make test-e2e`). Existing jobs unchanged.
+- Docs: `ARCHITECTURE.md` §2 (directory), §7.8 (100/s note, test environment, variant A rewritten, variants B, bulk and new item 8 for the rate check), §12 (E2E row, commands, CI); `DECISIONS.md` D-12 verification line (file names, SIGKILL); `DEVELOPMENT_PLAN.md` Phase 7 row and the coverage note. No new decision.
+- **Contradictions found and resolved in the docs (no code change):** (1) §7.8 variant A said cancelling the worker's context simulates a crash; since Phase 4 (D-17, D-18) a cancelled worker finishes and records started requests, so the test kills the real process instead. (2) Checking "≤100 per second at the provider" with `PROVIDER_RATE_LIMIT=100` proves nothing, because the provider then enforces it itself; the sender check uses a provider limit of 1,000. (3) §7.8 still said the sender guarantee was "to be implemented in Phase 4". (4) The directory overview said e2e runs "on compose"; it runs the binaries against compose Postgres, not the compose stack.
+- **No product bug was found.** No Go code outside `tests/e2e` changed.
+
 ## Test results
+
+Phase 7 runs on 2026-12-06 against the uncommitted Phase 7 tree:
+
+| Command | Result |
+|---|---|
+| `make e2e-lint` | 0 issues (the first run reported one gofmt issue in `harness_test.go`, fixed with gofmt) |
+| `make test-e2e` | **exit 0; 6 top-level tests, 0 subtests, 0 failures, 0 skips**; 204 s for the tests plus the binary build |
+| `go test -race -count=2 -v -tags 'integration e2e' ./tests/e2e/` (same container as `make test-e2e`) | exit 0; 12 of 12 passed (each test twice); 405 s |
+| `make check` | **exit 0**; golangci-lint 0 issues; Go unit + integration suite passed (no Go code outside `tests/e2e` changed; test counts were not re-counted in this phase, the last count is Phase 6: 305 top-level, 586 subtests); Vitest 2/2; compose config; test inventory unchanged |
+
+Per e2e test (three runs: first `make test-e2e`, then `-count=2`):
+
+| Test | Time | Measured |
+|---|---|---|
+| `TestAckLoss_TimedOutAcceptanceIsReplayedNotSentAgain` | 9 s | attempts `ambiguous`, `replayed`; 2 provider requests, 1 acceptance |
+| `TestWorkerCrash_KilledDuringAnAcceptedRequestIsReplayedByTheNextWorker` | 12 s | row `in_flight` with an open attempt right after SIGKILL; then `lease_expired`, `replayed` |
+| `TestConcurrentSameKey_OneAcceptanceAndIdenticalAnswers` | 3 s | 1 original + 19 replays, identical bodies, 1 window admission |
+| `TestBulkChaos_NoDuplicatesAndEveryDeliveryFinishes` | 125–130 s | 2,000/2,000 sent; 2,427–2,468 provider requests; 202–235 cut connections, 108–113 5xx, 111–123 429; peak 23–40 new requests per calendar second per channel |
+| `TestRate_AtMost100PerSecondPerChannelSeenByTheProvider` | 24–29 s | peak 91 per calendar second on both channels; 91–94 acceptances in a sliding 1 s window; `window_throttled = 0` |
+| `TestRate_AgainstAProviderLimitOfExactly100EverythingIsSentOnce` | 19–24 s | all sent once; `window_throttled = 0` in all three runs (logged, not asserted); peak 90–91 per second |
+
+Mutation checks (code restored after each, `git diff internal/` empty afterwards):
+- A fresh `Idempotency-Key` per attempt (`internal/dispatch/provider.go`): the ack-loss and crash tests failed (5 ambiguous attempts, no record under the delivery id); the bulk chaos test failed with 2,248 acceptances for 2,000 deliveries, provider keys outside the campaign and 0 replays for 248 cut connections. Caught.
+- Doubling the start gate and pacer rate (`internal/dispatch/dispatcher.go`): `TestRate_AtMost100…` failed with 175 per calendar second and 176–177 in a sliding window. Caught.
+
+What the Phase 7 tests do **not** prove: the full `docker compose up` stack, nginx and SSE through a proxy (the binaries run on loopback inside the test container); the real Claude API (the API runs with the mock provider and the model is never called); network jitter, CPU throttling, a frozen process or a VM pause (the "≤100 at the provider" bound is conditional, see Phase 4); production timings (the tests shorten heartbeat, lease, send timeout and retry base); the sliding-window check uses acceptance times recorded by the provider after admission, so it counts accepted messages only and approximates arrival times; `cmd/migrate` and `cmd/seed`. The new CI `e2e` job has **not been observed** on GitHub.
+
+### Phase 6 test results (historical)
 
 Final run on 2026-12-06 against the Phase 6 tree later committed as `2a1c6c5` (after the row-lock test and the `approve.go` comment):
 
@@ -182,11 +224,19 @@ Decisions and work that are not done:
 - `docs/PROJECT_CONTEXT.md` §6 to §8 still say Phase 2 is uncommitted and next. It is a historical hand-over; this file is authoritative for status. It was not rewritten, by instruction.
 
 Not verified:
+- The new CI `e2e` job (Phase 7) has not run on GitHub yet.
 - CI job logs (test counts and skips on GitHub); only job statuses were read. Whether the code commits would pass alone is inferred from the next green run, not observed.
 - The real Claude API: `anthropic-sdk-go` is now in `go.mod` and tested against a local fake server only (see Phase 5 test results).
 - A full `docker compose up` of every service was not run. In Phase 4 the `worker` image was not built or started; only `go build` and the tests ran.
 
 ## Known technical limitations and debt
+
+Phase 7:
+- **The e2e suite is slow and not part of `make check`**: about 3.5 minutes of tests plus the `-race` build of three binaries; it runs only through `make test-e2e` and its own CI job. The bulk chaos test alone takes ~130 s.
+- **Throughput under chaos 429s is low, by design.** With 5 % injected 429s the pacer halves its rate on each one (floor 10/s) and recovers by 10/s every 5 s (D-10), so the bulk test peaks at 23–40 requests per second per channel. A mock 429 here is not real overload, but the worker cannot tell. Not a bug; worth knowing for demos with chaos on.
+- **Timing-based tests**: the crash test needs the SIGKILL to land within the 2 s send timeout after the provider commits (it polls every 5 ms and fails with an explicit message otherwise); the rate test requires a peak of at least 50/s to show it ran under load. Both passed 3 of 3 runs locally (Docker on macOS); a slow CI runner could fail them.
+- Free ports are picked by listening on port 0 and closing it before the process binds; another process could take the port in between (start-up then fails visibly, it does not hang).
+- `tests/e2e` is invisible to `make test-inventory` and to the general `make lint` (both use only the `integration` tag); `make e2e-lint` covers it.
 
 Phase 6:
 - **No authentication, by design** (case-study scope). Anyone who can reach the API can create, approve and cancel campaigns. README (Phase 9) must say so (see the requirement above).
@@ -247,8 +297,8 @@ Phase 2:
 
 Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 7, end-to-end reliability
+## Next: Phase 8, frontend
 
-Scope from the Phase 7 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `tests/e2e`. Ack loss, worker crash, concurrent keys, bulk chaos (no duplicates, `provider_requests <= attempt_count`), and at most 100 requests per second per channel seen at the provider.
+Scope from the Phase 8 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `web/src/**`. Vitest: unit counter, bucket table, SSE store, approval flow, failure reason breakdown (deadline exceeded shown separately).
 
-Phase 6 is committed and pushed (`2a1c6c5`); do not start Phase 7 until the user explicitly approves it.
+Phase 7 is not committed; do not start Phase 8 until the user explicitly approves it.

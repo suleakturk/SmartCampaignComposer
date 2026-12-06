@@ -96,6 +96,21 @@ test-inventory: ## List Go packages that have no tests yet (unit or integration)
 	@$(GO) list -tags integration -f '{{if and (not .TestGoFiles) (not .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./... \
 		| sed '/^$$/d' | scripts/test-inventory.sh
 
+# ── End-to-end ─────────────────────────────────────────────────────────────────
+# tests/e2e builds the api, worker and mock-provider binaries (-race) and runs
+# them as processes against throwaway databases on the compose Postgres. It
+# needs both build tags and is not part of test, lint or check: run it with
+# test-e2e (CI has its own job for it).
+E2E_TAGS := integration e2e
+
+.PHONY: e2e-lint test-e2e
+e2e-lint: ## go vet + golangci-lint on tests/e2e (build tags integration and e2e)
+	$(GO) vet -tags '$(E2E_TAGS)' ./tests/e2e/...
+	$(GOLANGCI_LINT) run --build-tags integration,e2e ./tests/e2e/...
+
+test-e2e: db-up ## End-to-end tests: real binaries as processes against the compose Postgres (slow)
+	$(GO_INTEGRATION) test -race -count=1 -timeout 20m -v -tags '$(E2E_TAGS)' ./tests/e2e/...
+
 # ── Frontend ───────────────────────────────────────────────────────────────────
 .PHONY: web-install web-lint web-test web-build
 web-install: ## npm ci in web/

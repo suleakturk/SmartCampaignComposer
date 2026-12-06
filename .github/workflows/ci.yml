@@ -30,6 +30,19 @@ jobs:
       - name: Report packages without tests
         run: make test-inventory
 
+  e2e:
+    name: End-to-end (api, worker and mock-provider processes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Lint (go vet + golangci-lint on tests/e2e)
+        run: make e2e-lint
+      - name: Test (-race; real binaries against compose Postgres)
+        run: make test-e2e
+
   web:
     name: Frontend (lint, typecheck, test, build)
     runs-on: ubuntu-latest
