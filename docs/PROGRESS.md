@@ -2,18 +2,18 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after Phase 7. **Phase 7 is done in the working tree and not committed; Phase 8 has not started.** The last commit is `7ab5fc7` (docs, records Phase 6); the last code commit is `2a1c6c5` (Phase 6).
+Last updated: 2026-12-06, after commit `42b6b69`. **Phase 7 is done, committed and pushed (`42b6b69`), CI green; Phase 8 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `7ab5fc7` "docs: record phase 6 commit in progress"; last code commit `2a1c6c5` "feat: implement campaign API and approval workflow" (Phase 6) |
-| Working tree | **Phase 7 not committed**: new `tests/e2e/` (4 files); modified `Makefile`, `.github/workflows/ci.yml`, `docs/ARCHITECTURE.md`, `DECISIONS.md`, `docs/DEVELOPMENT_PLAN.md`, `docs/PROGRESS.md` |
-| Remote `origin/main` | The local tracking ref `origin/main` is at `7ab5fc7` and `main` is not ahead of it (`git status -sb` and `git rev-parse` on 2026-12-06, no new `git fetch`): Phases 0–6 are pushed according to that ref. Phase 7 is not committed |
+| Last commit | `42b6b69` "test: add end-to-end reliability tests (phase 7)" (Phase 7) |
+| Working tree | Clean after `42b6b69` (only this status update since) |
+| Remote `origin/main` | `origin/main` is at `42b6b69` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 7 commit is pushed |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
-| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed.** On 2026-12-06 the GitHub API answered `Not Found` for the repository's workflow runs (the repository is probably no longer public), so CI status for `2a1c6c5` is unknown |
+| GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified |
 
 Commits so far:
 
@@ -32,7 +32,7 @@ Commits so far:
 | `1f8b67d` | `docs/PROGRESS.md`: Phase 5 commit recorded |
 | `2a1c6c5` | Phase 6: campaign service, API, health and metrics (35 files: 14 modified, 21 new) |
 | `7ab5fc7` | `docs/PROGRESS.md`: Phase 6 commit recorded |
-| not committed | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
+| `42b6b69` | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
 
 ## Phase status
 
@@ -45,7 +45,7 @@ Commits so far:
 | 4. Delivery core | Done, review fixes applied and accepted by the user | `0ad0d60` |
 | 5. LLM layer | Done | `1b6289e` |
 | 6. Campaign service and API | Done | `2a1c6c5` |
-| 7. End-to-end reliability | Done, not committed | not committed |
+| 7. End-to-end reliability | Done, CI green | `42b6b69` |
 | 8. Frontend | Not started | |
 | 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
 
@@ -122,7 +122,7 @@ Commits so far:
 
 ## Test results
 
-Phase 7 runs on 2026-12-06 against the uncommitted Phase 7 tree:
+Phase 7 runs on 2026-12-06 against the Phase 7 tree later committed as `42b6b69`:
 
 | Command | Result |
 |---|---|
@@ -146,7 +146,7 @@ Mutation checks (code restored after each, `git diff internal/` empty afterwards
 - A fresh `Idempotency-Key` per attempt (`internal/dispatch/provider.go`): the ack-loss and crash tests failed (5 ambiguous attempts, no record under the delivery id); the bulk chaos test failed with 2,248 acceptances for 2,000 deliveries, provider keys outside the campaign and 0 replays for 248 cut connections. Caught.
 - Doubling the start gate and pacer rate (`internal/dispatch/dispatcher.go`): `TestRate_AtMost100…` failed with 175 per calendar second and 176–177 in a sliding window. Caught.
 
-What the Phase 7 tests do **not** prove: the full `docker compose up` stack, nginx and SSE through a proxy (the binaries run on loopback inside the test container); the real Claude API (the API runs with the mock provider and the model is never called); network jitter, CPU throttling, a frozen process or a VM pause (the "≤100 at the provider" bound is conditional, see Phase 4); production timings (the tests shorten heartbeat, lease, send timeout and retry base); the sliding-window check uses acceptance times recorded by the provider after admission, so it counts accepted messages only and approximates arrival times; `cmd/migrate` and `cmd/seed`. The new CI `e2e` job has **not been observed** on GitHub.
+What the Phase 7 tests do **not** prove: the full `docker compose up` stack, nginx and SSE through a proxy (the binaries run on loopback inside the test container); the real Claude API (the API runs with the mock provider and the model is never called); network jitter, CPU throttling, a frozen process or a VM pause (the "≤100 at the provider" bound is conditional, see Phase 4); production timings (the tests shorten heartbeat, lease, send timeout and retry base); the sliding-window check uses acceptance times recorded by the provider after admission, so it counts accepted messages only and approximates arrival times; `cmd/migrate` and `cmd/seed`. The new CI `e2e` job passed on GitHub for `42b6b69` (job and step status only; logs not read).
 
 ### Phase 6 test results (historical)
 
@@ -224,7 +224,6 @@ Decisions and work that are not done:
 - `docs/PROJECT_CONTEXT.md` §6 to §8 still say Phase 2 is uncommitted and next. It is a historical hand-over; this file is authoritative for status. It was not rewritten, by instruction.
 
 Not verified:
-- The new CI `e2e` job (Phase 7) has not run on GitHub yet.
 - CI job logs (test counts and skips on GitHub); only job statuses were read. Whether the code commits would pass alone is inferred from the next green run, not observed.
 - The real Claude API: `anthropic-sdk-go` is now in `go.mod` and tested against a local fake server only (see Phase 5 test results).
 - A full `docker compose up` of every service was not run. In Phase 4 the `worker` image was not built or started; only `go build` and the tests ran.
@@ -234,7 +233,7 @@ Not verified:
 Phase 7:
 - **The e2e suite is slow and not part of `make check`**: about 3.5 minutes of tests plus the `-race` build of three binaries; it runs only through `make test-e2e` and its own CI job. The bulk chaos test alone takes ~130 s.
 - **Throughput under chaos 429s is low, by design.** With 5 % injected 429s the pacer halves its rate on each one (floor 10/s) and recovers by 10/s every 5 s (D-10), so the bulk test peaks at 23–40 requests per second per channel. A mock 429 here is not real overload, but the worker cannot tell. Not a bug; worth knowing for demos with chaos on.
-- **Timing-based tests**: the crash test needs the SIGKILL to land within the 2 s send timeout after the provider commits (it polls every 5 ms and fails with an explicit message otherwise); the rate test requires a peak of at least 50/s to show it ran under load. Both passed 3 of 3 runs locally (Docker on macOS); a slow CI runner could fail them.
+- **Timing-based tests**: the crash test needs the SIGKILL to land within the 2 s send timeout after the provider commits (it polls every 5 ms and fails with an explicit message otherwise); the rate test requires a peak of at least 50/s to show it ran under load. Both passed 3 of 3 runs locally (Docker on macOS) and the one CI run for `42b6b69`; a slower runner could still fail them.
 - Free ports are picked by listening on port 0 and closing it before the process binds; another process could take the port in between (start-up then fails visibly, it does not hang).
 - `tests/e2e` is invisible to `make test-inventory` and to the general `make lint` (both use only the `integration` tag); `make e2e-lint` covers it.
 
@@ -301,4 +300,4 @@ Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): 
 
 Scope from the Phase 8 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `web/src/**`. Vitest: unit counter, bucket table, SSE store, approval flow, failure reason breakdown (deadline exceeded shown separately).
 
-Phase 7 is not committed; do not start Phase 8 until the user explicitly approves it.
+Phase 7 is committed and pushed (`42b6b69`); do not start Phase 8 until the user explicitly approves it.
