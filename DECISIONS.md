@@ -25,6 +25,9 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
 | D-17 | `leased` ile `in_flight` ayrımı; deneme pre-send'de sayılır | Kabul (v2) |
 | D-18 | Kampanya iptali: bekleyenler anında iptal, uçuştakiler sonucunu yazar | Kabul (v2) |
 | D-19 | Segment AST biçimi, içerik doğrulama şiddeti, Go/SQL adres eşdeğerliği | Kabul (Faz 2) |
+| D-20 | LLM katmanı: Backend / Engine ayrımı, `llm_calls` verisi, onarım kuralları | Kabul (Faz 5) |
+| D-21 | Kampanya servisi, API sınırları, sağlık ve metrikler | Kabul (Faz 6) |
+| D-22 | Frontend: bağımlılıksız gezinti, istemcide gösterge birim sayacı, tek SSE ayrıştırıcı, kampanya geneli başarısızlık kırılımı | Kabul (Faz 8) |
 
 ---
 
@@ -276,6 +279,18 @@ Her kararın formatı: **Karar · Bağlam · Alternatifler · Gerekçe · Sonuç
   - Metrikler için `prometheus/client_golang` eklendi (kullanıcı onayı). Teslimat sayaçları ve kuyruk derinliği veritabanından okunur; dispatcher içi metrikler `dispatch.Observer` kancalarıyla gelir (varsayılan no-op).
 - **Alternatifler:** Elle yazılmış metin formatı (hata riski); metrikleri yalnızca süreç içi sayaçlarla tutmak (yeniden başlatmada ve çok süreçte yanlış); onayı arka plan job'ı yapmak (açık sorular).
 - **Sonuçlar:** Eşzamanlı onayın doğruluğu satır kilidine bağlı değildir: REPEATABLE READ, aynı transaction içindeki son `UPDATE campaigns` (ilk güncelleyen kazanır, diğerleri 40001) ve `ON CONFLICT DO NOTHING` ile benzersiz anahtar bunu sağlar. Kilit kimin kazandığını (onay, eşzamanlı düzenlemeye karşı), boşa render'ı ve retry tükenmesini belirler; yeri `TestApprove_LocksTheCampaignBeforeDoingAnyWork` ile doğrulanır (mutasyonla sınandı). `unsupported_criteria` saklanmaz. Gerçek Claude API ile doğrulanmadı.
+
+## D-22 — Frontend: gezinti, birim sayacı, SSE ve başarısızlık kırılımı
+
+- **Karar:**
+  - **Yeni bağımlılık yok.** Gezinti vue-router yerine Pinia'daki adım durumu ve `#/campaigns/<id>/<adım>` biçiminde bir hash adresiyle yapılır (`web/src/workflow.ts`). Hangi adımın açılabileceği kampanya durumundan türetilir (§5): içerik için kayıtlı segment, onay için kayıtlı içerik, izleme için onay gerekir. Sayfa yenilenince kampanya ve adım korunur.
+  - **Birim sayacı istemcide de vardır, ama yalnızca göstergedir.** `web/src/lib/smsUnits.ts`, `internal/content/sms.go` `Measure`'ın kopyasıdır ve kullanıcı yazarken GSM-7/UCS-2 ve birim gösterir; şablonda değişken başına 30 karakterlik en kötü durum tahmini ekler. Arayüzde "tahmini" diye etiketlenir. Bağlayıcı sayılar sunucunun önizlemesi (`content/preview`) ve onay transaction'ıdır (D-07, D-19).
+  - **İki akış tek ayrıştırıcıdan geçer.** İçerik üretimi (POST) ve dashboard (GET) `fetch` + `ReadableStream` ile okunur (D-14); `EventSource` kullanılmaz. Akış başlamadan gelen hata normal JSON hatasıdır, akış içindeki hata `error` olayıdır. Dashboard akışı `end` gelmeden koparsa 1, 2, 5, 10 saniye aralıklarla yeniden bağlanır; bir `stats` olayı gelince aralık baştan başlar; `end` ve 404 sonrası bağlanmaz.
+  - **Stream sırasında gösterilen metin yalnızca görüntüdür.** `delta` olaylarındaki yarım JSON'dan string alanlar çıkarılır (`web/src/lib/partialJson.ts`); `repair` metni sıfırlar. Kaydedilen ve doğrulanan içerik `done` olayındaki sonuçtur.
+  - **Başarısızlık kırılımı kampanya genelidir.** API `failed_by_reason`'ı kanal başına değil kampanya toplamı olarak döner; arayüz de öyle gösterir. Süre aşımı ayrı kart ve renktedir, "hiç denenmedi" alt sayısıyla.
+  - Onayda ekrandaki `segment_version` ve `content_version` gönderilir; `VERSION_MISMATCH` kampanyayı yeniden yükler. Onay yanıtındaki kova sayıları önizlemedekiyle karşılaştırılır, fark varsa gösterilir.
+- **Alternatifler:** vue-router (ek bağımlılık, beş adımlık tek ekranlı akış için gereksiz); birim sayısını yalnızca kayıttan sonra sunucudan göstermek (kod tekrarı yok, ama yazarken geri bildirim de yok); sayacı her tuşta sunucuya sormak (yeni bir uç nokta gerektirir, Faz 8 dışında); dashboard için `EventSource` (iki ayrı SSE yolu, POST'u desteklemez); kanal başına kırılım için API'yi değiştirmek (backend değişikliği, Faz 8 dışında).
+- **Sonuçlar / kabul edilen riskler:** Go ile TS sayaçları birbirinden ayrışabilir; iki taraf aynı sınır değerleriyle test edilir (`web/src/__tests__/smsUnits.spec.ts`), ama ortak bir fixture yoktur. `unsupported_criteria` sunucuda saklanmadığı için (D-21) yalnızca üretimden hemen sonra görünür, sayfa yenilenince kaybolur. Kimlik doğrulama yoktur (D-21); arayüz başlığında demo notu vardır.
 
 ---
 

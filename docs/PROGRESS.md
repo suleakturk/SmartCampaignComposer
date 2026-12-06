@@ -2,15 +2,15 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-06, after commit `42b6b69`. **Phase 7 is done, committed and pushed (`42b6b69`), CI green; Phase 8 has not started.**
+Last updated: 2026-12-06, after commit `5b2779e`. **Phase 8 (frontend) is done in the working tree, not committed. Phase 9 has not started.**
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | `42b6b69` "test: add end-to-end reliability tests (phase 7)" (Phase 7) |
-| Working tree | Clean after `42b6b69` (only this status update since) |
+| Last commit | `5b2779e` "docs: record phase 7 commit and CI result in progress" (Phase 7 code: `42b6b69`) |
+| Working tree | Phase 8 changes, **not committed**: 43 files (7 modified, 36 new), all under `web/src/**` plus the docs listed under Phase 8 |
 | Remote `origin/main` | `origin/main` is at `42b6b69` (checked with `git fetch` and `git rev-parse` on 2026-12-06): the Phase 7 commit is pushed |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
 | GitHub Actions | **Observed on 2026-12-06** through the public GitHub API (repo is now public). Workflow `CI`, jobs: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config. Run on `1f8b67d`: all three jobs `success`. Runs on the docs-only commits `d62066d` and `8aa1a9a` are also `success`. The runs on the code commits `1b6289e` (Phase 5), `0ad0d60` (Phase 4) and `a9e806a` (Phase 3) show `cancelled`: the workflow has `cancel-in-progress: true` and the follow-up docs commit was pushed right after, so those commits have no completed run of their own; only the following docs commit's green run covers them (same code). Only job and step statuses were read, not the job logs, so test counts and skips in CI are not verified. Phases 0–2 were not looked at. **Phase 6 (`2a1c6c5`): not observed** (the API answered `Not Found` at that time); `2a1c6c5` and `7ab5fc7` have no run read by us. **Phase 7 (`42b6b69`): observed on 2026-12-06** through the public GitHub API, run #14 (id 47643687173, event `push`): `success`; all four jobs `success`: Go (build, vet, lint, unit + integration), Frontend, Docker images and compose config, and the new End-to-end job (steps `make e2e-lint` and `make test-e2e` both `success`, job took ~4 min 43 s). Again only job and step statuses were read, not the logs, so e2e test counts and timings on the runner are not verified |
@@ -33,6 +33,7 @@ Commits so far:
 | `2a1c6c5` | Phase 6: campaign service, API, health and metrics (35 files: 14 modified, 21 new) |
 | `7ab5fc7` | `docs/PROGRESS.md`: Phase 6 commit recorded |
 | `42b6b69` | Phase 7: end-to-end tests (10 files: 6 modified, 4 new) |
+| `5b2779e` | `docs/PROGRESS.md`: Phase 7 commit and CI result recorded |
 
 ## Phase status
 
@@ -46,7 +47,7 @@ Commits so far:
 | 5. LLM layer | Done | `1b6289e` |
 | 6. Campaign service and API | Done | `2a1c6c5` |
 | 7. End-to-end reliability | Done, CI green | `42b6b69` |
-| 8. Frontend | Not started | |
+| 8. Frontend | Done, not committed | — |
 | 9. Delivery (README, final decisions, `ai-sessions/`) | Not started | |
 
 ## Completed work
@@ -120,7 +121,33 @@ Commits so far:
 - **Contradictions found and resolved in the docs (no code change):** (1) §7.8 variant A said cancelling the worker's context simulates a crash; since Phase 4 (D-17, D-18) a cancelled worker finishes and records started requests, so the test kills the real process instead. (2) Checking "≤100 per second at the provider" with `PROVIDER_RATE_LIMIT=100` proves nothing, because the provider then enforces it itself; the sender check uses a provider limit of 1,000. (3) §7.8 still said the sender guarantee was "to be implemented in Phase 4". (4) The directory overview said e2e runs "on compose"; it runs the binaries against compose Postgres, not the compose stack.
 - **No product bug was found.** No Go code outside `tests/e2e` changed.
 
+### Phase 8: frontend
+- `web/src/api`: `types.ts` (TypeScript mirrors of the Go JSON), `client.ts` (`fetch` client, `ApiError` with the stable code, status and details; `NETWORK` for an unreachable server or a non-API body), `sse.ts` (SSE parser for `fetch` + `ReadableStream`, used by both streams, D-14).
+- `web/src/lib`: `smsUnits.ts` (indicative copy of `content.Measure` plus a template worst-case estimate, D-22), `partialJson.ts` (string fields of an unfinished tool-input JSON, display only), `labels.ts` (Turkish labels for statuses, buckets, reasons, error codes), `approval.ts` (preview vs. approval bucket difference, violation details), `stats.ts` (failure rows, deadline part, finished summary line), `hash.ts` (location hash access; see the type note below).
+- `web/src/stores`: `campaign` (open campaign, segment, audience, content, preview, approve, cancel; `VERSION_MISMATCH` reloads the campaign), `contentStream` (generation SSE: `delta`/`repair`/`validation`/`done`/`error`, stop), `monitor` (stats SSE with reconnect 1/2/5/10 s, none after `end` or 404; delivery health polled every 5 s).
+- `web/src/components`: `BriefForm`, `SegmentStep` (generate, unsupported criteria, issues, JSON editor), `BucketTable`, `ContentStep` (live stream, repair notes, hand edit), `SmsCounter`, `ApproveStep` (sample, audience statistics, confirmation dialog, result and difference, rejection details), `MonitorDashboard` (counters, throughput, health and lock owner, cancel), `FailureBreakdown` (deadline card apart, never attempted, ambiguous cancellations, opens the filtered list), `DeliveryList` (keyset paging, attempt history), `ErrorBanner`, `IssueList`.
+- `App.vue` and `workflow.ts`: step navigation and the `#/campaigns/<id>/<step>` route; steps open according to the campaign state. No new dependency (`package.json` unchanged).
+- Docs: `DECISIONS.md` D-22 (and the missing index rows for D-20 and D-21), `ARCHITECTURE.md` §2 (directory), §7.7.1, §11 (Phase 8 status), §12 (frontend row), `DEVELOPMENT_PLAN.md` Phase 8 row and coverage note.
+- **Contradiction found and resolved in the docs (no code change):** ARCHITECTURE §7.7.1 said `stats` returns the `failed` breakdown per channel; the API returns it for the whole campaign. The UI shows it campaign-wide (user's choice C), the text was corrected.
+- **Bug found and fixed in the same phase:** after "create campaign" the brief form was unmounted as soon as the store held the new campaign, so its `open` event was lost and the page stayed on the brief step. Creation moved to `App.vue`; caught by the new `App.spec.ts` test, not by hand.
+- **Type note:** `web/tsconfig.vitest.json` (outside the Phase 8 boundary) has `"lib": []` and only Node types, so `window` and DOM element types do not type-check in files it covers (all of `src`). `lib/hash.ts` reaches the location through a small typed wrapper and tests cast elements instead of touching the config.
+- Go code, migrations, `build/`, `Makefile`, CI and `web/package.json` are unchanged.
+
 ## Test results
+
+Phase 8 runs on 2026-12-06 against the uncommitted Phase 8 working tree:
+
+| Command | Result |
+|---|---|
+| `make check` (final run, after the last change) | **exit 0**; golangci-lint 0 issues; Go unit + integration suite passed (no Go code changed; counts not re-counted, last count Phase 6: 305 top-level, 586 subtests); web eslint and vue-tsc clean; vite build ok; **Vitest 13 files, 104 tests, 0 failures, 0 skips** (Phase 7: 1 file, 2 tests); compose config; test inventory unchanged |
+
+Vitest per file (tests, `it.each` rows counted): `smsUnits` 24, `approval` 13, `sse` 9, `contentStream` 8, `FailureBreakdown` 8, `workflow` 8, `partialJson` 6, `steps` 6, `App` 5, `BucketTable` 5, `monitor` 5, `client` 4, `MonitorDashboard` 3. Earlier runs in the phase failed on: a vue-tsc error (`window` not typed, see the type note), the lost `open` event (real bug, fixed), a wrong expectation in the reconnect test, and an unused import (eslint).
+
+Manual smoke test (not automated), 2026-12-06: `docker compose up -d --build` (all services, `LLM_PROVIDER=mock`, chaos off), the app at `http://localhost:3000` in the browser pane, through nginx: created a campaign, generated the segment (270 matched; SMS 180/76/11/3 and e-mail 190/71/8/1, each adding up to 270), generated content over SSE through nginx (saved as version 1, counter GSM-7 32/160), preview (sample `GSM-7 · 36/160`, 150/30 GSM-7/UCS-2, 0 violations), approved with the dialog (370 deliveries), dashboard reached "370 gönderildi · 0 başarısız", stream ended with `end`, health "Sağlıklı" with the worker as lock owner on both channels; a reload of `#/campaigns/<id>/segment` reopened the approved campaign read-only. The zero-count cancellation rows seen there led to the last change (rows with 0 are not clickable); that change is covered by Vitest only, the browser ran the image built before it.
+
+What the Phase 8 tests do **not** prove: no automated test runs against the real API, nginx or a real browser (Vitest uses jsdom and a scripted `fetch`); the manual smoke test did not try chaos, retries, a deadline, cancellation during sending, a reconnect after a dropped stream, a `VERSION_MISMATCH` from a second tab, the deliveries list against the real API, or a slow real model; the real Claude API was not used (mock model); accessibility and layout were only looked at, not tested; the client-side unit counter is checked against the same boundary values as Go, not against Go itself.
+
+### Phase 7 test results (historical)
 
 Phase 7 runs on 2026-12-06 against the Phase 7 tree later committed as `42b6b69`:
 
@@ -220,15 +247,25 @@ Go packages **without tests** (current): `cmd/api`, `cmd/worker`, `cmd/mockprovi
 Decisions and work that are not done:
 - **Whole-campaign rejection on one over-limit recipient** (approval step 4, ARCHITECTURE §6): kept as designed. Skipping and reporting that recipient instead is an open product question (`DECISIONS.md`, open questions).
 - Open questions from `DECISIONS.md`: pause/resume and manual re-send, delivery webhooks, background approval job (`approving` state), quiet hours and İYS checks, at-most-once mode for providers without idempotency.
+- Phase 8 is not committed. The compose stack of the smoke test was stopped with `docker compose down` (database volume kept).
 - `README.md` and `ai-sessions/` do not exist (Phase 9). The case requires both; every session export must be scrubbed of keys and personal data.
 - `docs/PROJECT_CONTEXT.md` §6 to §8 still say Phase 2 is uncommitted and next. It is a historical hand-over; this file is authoritative for status. It was not rewritten, by instruction.
 
 Not verified:
 - CI job logs (test counts and skips on GitHub); only job statuses were read. Whether the code commits would pass alone is inferred from the next green run, not observed.
 - The real Claude API: `anthropic-sdk-go` is now in `go.mod` and tested against a local fake server only (see Phase 5 test results).
-- A full `docker compose up` of every service was not run. In Phase 4 the `worker` image was not built or started; only `go build` and the tests ran.
+- A full `docker compose up` of every service was run once, by hand, in Phase 8 (smoke test above); it is not automated, and `make test` on a clean checkout (Phase 9) has not been done.
 
 ## Known technical limitations and debt
+
+Phase 8:
+- **The client-side SMS counter is a copy of Go** (`lib/smsUnits.ts` vs `internal/content/sms.go`) and can drift; only shared boundary values guard it. It is labelled "tahmini"; preview and approval decide. Its template worst case assumes 30 characters per variable (the server uses real audience maxima) and does not model a value that switches GSM-7 to UCS-2.
+- **The subject counter counts characters of the template**, not of rendered subjects (variables excluded); the server's checks decide.
+- `unsupported_criteria` is visible only right after generation (not stored, D-21).
+- `tsconfig.vitest.json` has no DOM library, so browser globals are reached through `lib/hash.ts` and tests cast DOM elements. Adding `"DOM"` to that config (outside Phase 8) would remove the workaround.
+- The dashboard polls delivery health every 5 s in addition to the stats stream; the stream reconnect delays (1, 2, 5, 10 s) are constants.
+- Segment editing is a raw JSON textarea, not a structured editor; errors come from the server's validator.
+- No end-to-end browser test exists (no Playwright or similar); see the smoke test above.
 
 Phase 7:
 - **The e2e suite is slow and not part of `make check`**: about 3.5 minutes of tests plus the `-race` build of three binaries; it runs only through `make test-e2e` and its own CI job. The bulk chaos test alone takes ~130 s.
@@ -296,8 +333,8 @@ Phase 2:
 
 Carried over from earlier phases (full list in `docs/PROJECT_CONTEXT.md` §10): single DB role, so delete protection on `deliveries` is a trigger and `TRUNCATE` bypasses it; the compose Postgres publishes port 5432 by default (`POSTGRES_HOST_PORT` overrides); `PROVIDER_DATABASE_URL` is now used by the mock provider (Phase 3).
 
-## Next: Phase 8, frontend
+## Next: Phase 9, delivery
 
-Scope from the Phase 8 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `web/src/**`. Vitest: unit counter, bucket table, SSE store, approval flow, failure reason breakdown (deadline exceeded shown separately).
+Scope from the Phase 9 row of [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md): `README.md`, the final `DECISIONS.md`, `ai-sessions/`. Verification: `docker compose up` and `make test` on a clean checkout. The README must state that the API is a demo without authentication, not meant for real user data or real message sending (user requirement, Phase 6). `ai-sessions/` exports must be scrubbed of keys and personal data.
 
-Phase 7 is committed and pushed (`42b6b69`); do not start Phase 8 until the user explicitly approves it.
+Phase 8 is not committed yet (the user commits); do not start Phase 9 until the user explicitly approves it.

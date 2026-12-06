@@ -77,7 +77,7 @@ internal/
   health/       liveness/readiness, gönderim sağlığı penceresi
 migrations/     scc/  provider/
 tests/e2e/      uçtan uca güvenilirlik testleri: gerçek api/worker/mock-provider binary'leri süreç olarak, test başına izole DB'ler
-web/
+web/            Vue 3 SPA: src/api (istemci, SSE), src/lib (birim sayacı, etiketler), src/stores (Pinia), src/components (adım ekranları)
 docs/
 ```
 
@@ -565,7 +565,7 @@ Deadline üç yerde uygulanır, böylece hiçbir satır süresi geçtiği halde 
 Hiç denenmeden süresi dolan mesajlar da aynı nedeni alır. `attempt_count = 0` olmaları sayesinde dashboard'da ayrıca gösterilebilirler ("hiç denenmedi").
 
 **Dashboard'da ayırt edilebilirlik:**
-- `GET /campaigns/{id}/stats` yanıtı kanal başına `failed` sayısını `final_reason` kırılımıyla döner: `failed_by_reason: {rejected, attempts_exhausted, throttle_exhausted, retries_exhausted, retry_deadline_exceeded}`. `retry_deadline_exceeded` için ek alan: `deadline_never_attempted` (`attempt_count = 0` olanlar).
+- `GET /campaigns/{id}/stats` yanıtı `failed` sayısını `final_reason` kırılımıyla, **kampanya geneli** olarak döner (kanal başına yalnızca durum sayıları vardır; Faz 8 incelemesinde düzeltildi, D-22): `failed_by_reason: {rejected, attempts_exhausted, throttle_exhausted, retries_exhausted, retry_deadline_exceeded}`. `retry_deadline_exceeded` için ek alan: `deadline_never_attempted` (`attempt_count = 0` olanlar).
 - UI'da "Başarısız" kartı nedenlere göre bölünür. "Süre aşımı (30 dk)" ayrı bir renk ve etiketle gösterilir ve tıklanınca `GET /campaigns/{id}/deliveries?final_reason=retry_deadline_exceeded` listesine gider. Listede son hata ve deneme sayısı görünür.
 - Metrik: `scc_deliveries_total{channel, final_reason="retry_deadline_exceeded"}`.
 - Kampanya `completed` olduğunda özet satırı süre aşımı sayısını ayrıca belirtir: "1.240 gönderildi · 12 başarısız (5 süre aşımı)".
@@ -832,6 +832,8 @@ Hata gövdesi her zaman `{"error":{"code":…,"message":…}}`. `to` doğrulamas
 4. Önizleme ve onay: örnek alıcı, kitle istatistikleri, onay diyaloğu. Onay yanıtındaki gerçek sayılar önizlemeden farklıysa fark gösterilir.
 5. Dashboard: SSE ile canlı sayaçlar. "Başarısız" kartı `final_reason`'a göre bölünür: reddedildi, deneme tükendi, 429 tükendi, hata tükendi ve ayrı renkte **süre aşımı (`retry_deadline_exceeded`)**. Süre aşımının "hiç denenmedi" alt sayısı da gösterilir. Her neden tıklanınca filtrelenmiş delivery listesine gider. Ayrıca belirsiz iptaller (`cancelled_outcome_unknown`), iptal butonu, gönderim sağlığı ve lock sahibi gösterilir.
 
+**Faz 8 durumu (D-22):** Beş adım `web/src` altında uygulandı. Gezinti `#/campaigns/<id>/<adım>` hash adresiyle yapılır, yeni bağımlılık yoktur; açılabilen adımlar kampanya durumundan türetilir. Segment JSON'u elle düzenlenebilir (`PUT /segment`). İçerik akışı `fetch` + `ReadableStream` ile okunur; yazarken görülen birim sayacı istemcide hesaplanır ve "tahmini" diye etiketlenir, bağlayıcı sayılar önizleme ve onaydır. Onay bir diyalogla istenir; `RECIPIENT_LIMIT_EXCEEDED` ve `VALIDATION_FAILED` ayrıntılarıyla gösterilir. Dashboard akışı koparsa yeniden bağlanır, `end` sonrası bağlanmaz; gönderim sağlığı 5 saniyede bir okunur. Başarısızlık kırılımı kampanya genelidir (§7.7.1).
+
 ## 12. Test stratejisi (özet)
 
 | Seviye | Kapsam |
@@ -840,7 +842,7 @@ Hata gövdesi her zaman `{"error":{"code":…,"message":…}}`. `to` doğrulamas
 | LLM | Mock senaryolar: onarım başarısı, onarım tükenmesi, bozuk JSON, timeout, stream fixture'ı |
 | Entegrasyon (Postgres) | Onay tx (çift onay, versiyon uyuşmazlığı, rollback, adres kovaları), snapshot trigger'ı (payload korunur, operasyonel alanlar serbest, kolon kapsaması, §4.5), pre-send tx'in tüm dalları, deadline sweeper, iptal tablosu, claim/lease/fencing, iki worker ile advisory lock devri |
 | E2E (`tests/e2e`, gerçek binary'ler süreç olarak) | §7.8'deki ack-loss senaryoları (`provider_requests ≤ attempt_count`), SIGKILL ile worker çökmesi, eşzamanlı aynı key; toplu chaos koşusu; provider tarafında her takvim saniyesinde ve her kayan 1 saniyelik pencerede ≤100 istek |
-| Frontend | Vitest: birim sayacı, kova tablosu, SSE store'u, onay akışı, başarısızlık nedeni kırılımı |
+| Frontend (`web/src/__tests__`, Vitest + jsdom, `fetch` taklit edilir) | Birim sayacı (Go ile aynı sınırlar), kova tablosu, SSE ayrıştırıcı ve iki SSE store'u (içerik üretimi, dashboard yeniden bağlanma), onay akışı (sürümler, idempotent tekrar, önizleme farkı, ret türleri), başarısızlık nedeni kırılımı (süre aşımı ayrı), segment ve içerik ekranları, hash gezintisi, API istemcisi. Gerçek backend çağrılmaz |
 
 **Komutlar:**
 - `make test`: Go unit + entegrasyon testleri (`-race`, compose Postgres'i otomatik başlatır) ve frontend testleri.
