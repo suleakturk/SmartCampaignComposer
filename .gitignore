@@ -16,3 +16,7 @@ web/coverage/
 .DS_Store
 .idea/
 .vscode/
+
+# Unscrubbed session exports (scrub with ai-sessions/scrub_exports.py first)
+.export-tmp/
+session-export-*.zip
