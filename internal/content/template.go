@@ -138,7 +138,7 @@ func Parse(field, src string) (*Template, []Issue) {
 	// addText appends literal text, flagging a closing "}}" with no opener.
 	addText := func(s string) {
 		if strings.Contains(s, "}}") {
-			bad(CodeStrayClosingBraces, "found \"}}\" without a matching \"{{\"")
+			bad(CodeStrayClosingBraces, "eşleşen \"{{\" olmadan \"}}\" var")
 		}
 		text.WriteString(s)
 	}
@@ -154,18 +154,18 @@ func Parse(field, src string) (*Template, []Issue) {
 		after := rest[open+2:]
 		end := strings.Index(after, "}}")
 		if end < 0 {
-			bad(CodeUnclosedPlaceholder, "\"{{\" is never closed with \"}}\"")
+			bad(CodeUnclosedPlaceholder, "\"{{\" hiç \"}}\" ile kapatılmamış")
 			text.WriteString(rest[open:])
 			break
 		}
 		name := strings.Trim(after[:end], " ")
 		switch {
 		case name == "":
-			bad(CodeEmptyPlaceholder, "empty placeholder \"{{}}\"")
+			bad(CodeEmptyPlaceholder, "boş değişken \"{{}}\"")
 		case !variableNameRE.MatchString(name):
-			bad(CodeInvalidPlaceholder, "%q is not a valid placeholder; use a name like {{first_name}}", "{{"+after[:end]+"}}")
+			bad(CodeInvalidPlaceholder, "%q geçerli bir değişken değil; {{first_name}} gibi bir ad kullanın", "{{"+after[:end]+"}}")
 		case !isVariable(name):
-			bad(CodeUnknownVariable, "variable %q is not allowed; use one of %s", name, strings.Join(Variables, ", "))
+			bad(CodeUnknownVariable, "%q değişkenine izin verilmiyor; şunlardan birini kullanın: %s", name, strings.Join(Variables, ", "))
 		default:
 			flush()
 			parts = append(parts, Part{Var: name})

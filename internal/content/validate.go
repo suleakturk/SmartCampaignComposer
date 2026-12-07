@@ -54,7 +54,7 @@ func ValidateSMS(body string, opts Options) []Issue {
 		return issues
 	}
 	if strings.TrimSpace(body) == "" {
-		return append(issues, issue(FieldSMSBody, CodeSMSEmpty, SeverityError, "SMS text is empty"))
+		return append(issues, issue(FieldSMSBody, CodeSMSEmpty, SeverityError, "SMS metni boş"))
 	}
 
 	varUnits := 0
@@ -68,15 +68,15 @@ func ValidateSMS(body string, opts Options) []Issue {
 		switch {
 		case gsm > GSM7Limit:
 			issues = append(issues, issue(FieldSMSBody, CodeSMSTooLong, SeverityError,
-				"SMS can reach %d units in GSM-7 for the longest values, limit is %d", gsm, GSM7Limit))
+				"En uzun isimle %d karaktere çıkıyor, sınır %d. Lütfen mesajınızı kısaltın.", gsm, GSM7Limit))
 		case ucs2 > UCS2Limit:
 			issues = append(issues, issue(FieldSMSBody, CodeSMSMayExceed, SeverityWarning,
-				"SMS fits in GSM-7 (%d/%d units at most), but would reach %d units in UCS-2 (limit %d) for recipients whose name or city has characters such as ş, ğ or ı",
-				gsm, GSM7Limit, ucs2, UCS2Limit))
+				"Adında ş, ğ, ı gibi harfler olan alıcılarda sınır %d karaktere düşer; bu metin %d karaktere kadar çıkabilir.",
+				UCS2Limit, ucs2))
 		}
 	} else if ucs2 > UCS2Limit {
 		issues = append(issues, issue(FieldSMSBody, CodeSMSTooLong, SeverityError,
-			"SMS uses UCS-2 (the fixed text has characters outside GSM-7) and can reach %d units for the longest values, limit is %d", ucs2, UCS2Limit))
+			"Metinde ş, ğ, ı gibi harfler olduğu için sınır %d karakter; bu metin %d karaktere kadar çıkabilir. Lütfen mesajınızı kısaltın.", UCS2Limit, ucs2))
 	}
 	issues = append(issues, typographicIssues(fixed)...)
 	return append(issues, briefIssues(FieldSMSBody, t, opts.Brief)...)
@@ -92,10 +92,10 @@ func ValidateEmail(subject, body string, opts Options) []Issue {
 	issues = append(issues, subjectIssues...)
 	if st != nil {
 		if strings.TrimSpace(subject) == "" {
-			issues = append(issues, issue(FieldEmailSubject, CodeSubjectEmpty, SeverityError, "e-mail subject is empty"))
+			issues = append(issues, issue(FieldEmailSubject, CodeSubjectEmpty, SeverityError, "e-posta konusu boş"))
 		}
 		if hasControl(subject) {
-			issues = append(issues, issue(FieldEmailSubject, CodeSubjectControlChars, SeverityError, "e-mail subject cannot contain line breaks or control characters"))
+			issues = append(issues, issue(FieldEmailSubject, CodeSubjectControlChars, SeverityError, "e-posta konusu satır sonu ya da kontrol karakteri içeremez"))
 		}
 		fixed := utf8.RuneCountInString(st.literal())
 		worst := fixed
@@ -105,10 +105,10 @@ func ValidateEmail(subject, body string, opts Options) []Issue {
 		switch {
 		case fixed > SubjectLimit:
 			issues = append(issues, issue(FieldEmailSubject, CodeSubjectTooLong, SeverityError,
-				"e-mail subject has %d characters, limit is %d", fixed, SubjectLimit))
+				"E-posta konusu %d karakter, sınır %d. Lütfen konuyu kısaltın.", fixed, SubjectLimit))
 		case worst > SubjectLimit:
 			issues = append(issues, issue(FieldEmailSubject, CodeSubjectMayExceed, SeverityWarning,
-				"e-mail subject can reach %d characters for the longest values, limit is %d", worst, SubjectLimit))
+				"En uzun isimle %d karaktere çıkabilir, sınır %d. Gerekirse konuyu kısaltın.", worst, SubjectLimit))
 		}
 		issues = append(issues, briefIssues(FieldEmailSubject, st, opts.Brief)...)
 	}
@@ -117,7 +117,7 @@ func ValidateEmail(subject, body string, opts Options) []Issue {
 	issues = append(issues, bodyIssues...)
 	if bt != nil {
 		if strings.TrimSpace(body) == "" {
-			issues = append(issues, issue(FieldEmailBody, CodeBodyEmpty, SeverityError, "e-mail body is empty"))
+			issues = append(issues, issue(FieldEmailBody, CodeBodyEmpty, SeverityError, "e-posta metni boş"))
 		}
 		issues = append(issues, briefIssues(FieldEmailBody, bt, opts.Brief)...)
 	}
@@ -130,12 +130,12 @@ func ValidateRenderedSMS(text string) (Measurement, []Issue) {
 	m := Measure(text)
 	var issues []Issue
 	if strings.TrimSpace(text) == "" {
-		issues = append(issues, issue(FieldSMSBody, CodeSMSEmpty, SeverityError, "rendered SMS is empty"))
+		issues = append(issues, issue(FieldSMSBody, CodeSMSEmpty, SeverityError, "kişiselleştirilmiş SMS boş"))
 	}
 	issues = append(issues, unresolved(FieldSMSBody, text)...)
 	if !m.Fits() {
 		issues = append(issues, issue(FieldSMSBody, CodeSMSTooLong, SeverityError,
-			"rendered SMS is %d units in %s, limit is %d", m.Units, m.Encoding, m.Limit()))
+			"Bu alıcıda %d karakter, sınır %d. Lütfen mesajınızı kısaltın.", m.Units, m.Limit()))
 	}
 	return m, issues
 }
@@ -144,18 +144,18 @@ func ValidateRenderedSMS(text string) (Measurement, []Issue) {
 func ValidateRenderedEmail(subject, body string) []Issue {
 	var issues []Issue
 	if strings.TrimSpace(subject) == "" {
-		issues = append(issues, issue(FieldEmailSubject, CodeSubjectEmpty, SeverityError, "rendered e-mail subject is empty"))
+		issues = append(issues, issue(FieldEmailSubject, CodeSubjectEmpty, SeverityError, "kişiselleştirilmiş e-posta konusu boş"))
 	}
 	if hasControl(subject) {
-		issues = append(issues, issue(FieldEmailSubject, CodeSubjectControlChars, SeverityError, "rendered e-mail subject contains a line break or control character"))
+		issues = append(issues, issue(FieldEmailSubject, CodeSubjectControlChars, SeverityError, "kişiselleştirilmiş e-posta konusu satır sonu ya da kontrol karakteri içeriyor"))
 	}
 	if n := utf8.RuneCountInString(subject); n > SubjectLimit {
 		issues = append(issues, issue(FieldEmailSubject, CodeSubjectTooLong, SeverityError,
-			"rendered e-mail subject has %d characters, limit is %d", n, SubjectLimit))
+			"Bu alıcıda konu %d karakter, sınır %d. Lütfen konuyu kısaltın.", n, SubjectLimit))
 	}
 	issues = append(issues, unresolved(FieldEmailSubject, subject)...)
 	if strings.TrimSpace(body) == "" {
-		issues = append(issues, issue(FieldEmailBody, CodeBodyEmpty, SeverityError, "rendered e-mail body is empty"))
+		issues = append(issues, issue(FieldEmailBody, CodeBodyEmpty, SeverityError, "kişiselleştirilmiş e-posta metni boş"))
 	}
 	issues = append(issues, unresolved(FieldEmailBody, body)...)
 	return issues
@@ -165,7 +165,7 @@ func ValidateRenderedEmail(subject, body string) []Issue {
 // not rendered, or a customer value that contains braces).
 func unresolved(field, text string) []Issue {
 	if strings.Contains(text, "{{") || strings.Contains(text, "}}") {
-		return []Issue{issue(field, CodeUnresolvedPlaceholder, SeverityError, "rendered text still contains \"{{\" or \"}}\"")}
+		return []Issue{issue(field, CodeUnresolvedPlaceholder, SeverityError, "kişiselleştirilmiş metinde hâlâ \"{{\" ya da \"}}\" var")}
 	}
 	return nil
 }

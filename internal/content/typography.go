@@ -58,9 +58,13 @@ func typographicIssues(fixed string) []Issue {
 	}
 	parts := make([]string, len(found))
 	for i, r := range found {
-		parts[i] = fmt.Sprintf("%q (U+%04X, use %q)", string(r), r, typographic[r])
+		if r == '\u00a0' {
+			parts[i] = "bölünmez boşluk yerine normal boşluk"
+			continue
+		}
+		parts[i] = fmt.Sprintf("%q yerine %q", string(r), typographic[r])
 	}
 	return []Issue{issue(FieldSMSBody, CodeTypographicUCS2, SeverityWarning,
-		"the SMS would fit GSM-7 (limit %d) but %s is not in GSM-7 and makes it UCS-2 (limit %d)",
-		GSM7Limit, strings.Join(parts, ", "), UCS2Limit)}
+		"Bu işaretler sınırı %d karakterden %d karaktere düşürüyor; şöyle değiştirin: %s.",
+		GSM7Limit, UCS2Limit, strings.Join(parts, ", "))}
 }

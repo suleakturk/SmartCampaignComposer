@@ -123,7 +123,7 @@ func scanCampaign(row pgx.Row) (Campaign, error) {
 // transaction. Unknown or malformed ids are NOT_FOUND.
 func load(ctx context.Context, q Querier, id string, lock bool) (Campaign, error) {
 	if !validUUID(id) {
-		return Campaign{}, errf(CodeNotFound, nil, "campaign %q not found", id)
+		return Campaign{}, errf(CodeNotFound, nil, "%q kampanyası bulunamadı", id)
 	}
 	sql := `SELECT ` + campaignColumns + ` FROM campaigns WHERE id = $1`
 	if lock {
@@ -131,7 +131,7 @@ func load(ctx context.Context, q Querier, id string, lock bool) (Campaign, error
 	}
 	c, err := scanCampaign(q.QueryRow(ctx, sql, id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Campaign{}, errf(CodeNotFound, nil, "campaign %q not found", id)
+		return Campaign{}, errf(CodeNotFound, nil, "%q kampanyası bulunamadı", id)
 	}
 	if err != nil {
 		return Campaign{}, fmt.Errorf("load campaign: %w", err)

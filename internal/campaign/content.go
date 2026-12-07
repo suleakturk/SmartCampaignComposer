@@ -104,12 +104,12 @@ func validateContent(c Campaign, f contentFields, maxLen map[string]int) []conte
 
 func notRequested(field string) content.Issue {
 	return content.Issue{Field: field, Code: "channel_not_requested", Severity: content.SeverityError,
-		Message: "this campaign does not use that channel; leave the field empty"}
+		Message: "bu kampanya o kanalı kullanmıyor; alanı boş bırakın"}
 }
 
 func requireSegment(c Campaign) error {
 	if len(c.Segment) == 0 || c.Status == StatusDraft {
-		return errf(CodeInvalidState, nil, "the campaign needs a segment before its content")
+		return errf(CodeInvalidState, nil, "içerikten önce kampanyanın kitlesi belirlenmeli")
 	}
 	return nil
 }
@@ -133,7 +133,7 @@ func (s *Service) saveContent(ctx context.Context, id string, baseVersion int, f
 	}
 	if c.ContentVersion != baseVersion {
 		return Campaign{}, errf(CodeVersionMismatch, map[string]int{"current_content_version": c.ContentVersion},
-			"content_version is %d, not %d", c.ContentVersion, baseVersion)
+			"content_version %d, %d değil", c.ContentVersion, baseVersion)
 	}
 	var sms, subject, body *string
 	if c.hasChannel(content.SMS) {
@@ -229,7 +229,7 @@ func (s *Service) PutContent(ctx context.Context, id string, in PutContentInput)
 	f := contentFields{in.SMSBody, in.EmailSubject, in.EmailBody}
 	issues := validateContent(c, f, maxLen)
 	if content.HasErrors(issues) {
-		return ContentResult{}, errf(CodeValidationFailed, issues, "content has %d problem(s)", len(issues))
+		return ContentResult{}, errf(CodeValidationFailed, issues, "içerikte %d sorun var", len(issues))
 	}
 	saved, err := s.saveContent(ctx, id, in.BaseContentVersion, f)
 	if err != nil {
@@ -286,7 +286,7 @@ func parseTemplates(c Campaign) (templates, error) {
 		issues = append(issues, is...)
 	}
 	if content.HasErrors(issues) {
-		return templates{}, errf(CodeValidationFailed, issues, "content has %d problem(s)", len(issues))
+		return templates{}, errf(CodeValidationFailed, issues, "içerikte %d sorun var", len(issues))
 	}
 	return t, nil
 }
@@ -308,7 +308,7 @@ func prepareOne(t templates, ch content.Channel, r audience.Recipient) (*prepare
 	case content.SMS:
 		text, err := content.Render(t.sms, vals)
 		if errors.As(err, &miss) {
-			return nil, viol(content.FieldSMSBody, CodeMissingValue, "no value for "+miss.Variable)
+			return nil, viol(content.FieldSMSBody, CodeMissingValue, "değeri yok: "+miss.Variable)
 		}
 		m, issues := content.ValidateRenderedSMS(text)
 		if content.HasErrors(issues) {
@@ -319,11 +319,11 @@ func prepareOne(t templates, ch content.Channel, r audience.Recipient) (*prepare
 	case content.Email:
 		subject, err := content.Render(t.subject, vals)
 		if errors.As(err, &miss) {
-			return nil, viol(content.FieldEmailSubject, CodeMissingValue, "no value for "+miss.Variable)
+			return nil, viol(content.FieldEmailSubject, CodeMissingValue, "değeri yok: "+miss.Variable)
 		}
 		body, err := content.Render(t.body, vals)
 		if errors.As(err, &miss) {
-			return nil, viol(content.FieldEmailBody, CodeMissingValue, "no value for "+miss.Variable)
+			return nil, viol(content.FieldEmailBody, CodeMissingValue, "değeri yok: "+miss.Variable)
 		}
 		if issues := content.ValidateRenderedEmail(subject, body); content.HasErrors(issues) {
 			return nil, violationsFrom(r.UserID, ch, issues)
@@ -420,7 +420,7 @@ func (s *Service) Preview(ctx context.Context, id string, userID int64) (Preview
 		return PreviewResult{}, err
 	}
 	if c.ContentVersion == 0 {
-		return PreviewResult{}, errf(CodeInvalidState, nil, "the campaign has no content yet")
+		return PreviewResult{}, errf(CodeInvalidState, nil, "kampanyanın henüz içeriği yok")
 	}
 	node, err := parseSegment(c.Segment)
 	if err != nil {
@@ -486,7 +486,7 @@ func (s *Service) sample(ctx context.Context, c Campaign, userID int64, batch ma
 		SELECT u.id, u.first_name, u.last_name, ci.name FROM users u JOIN cities ci ON ci.code = u.city_code WHERE u.id = $1`, userID).
 		Scan(&m.UserID, &m.FirstName, &last, &m.City)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errf(CodeBadRequest, nil, "user %d does not exist", userID)
+		return nil, errf(CodeBadRequest, nil, "%d numaralı kullanıcı yok", userID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load sample user: %w", err)

@@ -151,7 +151,7 @@ func (e *Engine) GenerateSegment(ctx context.Context, req SegmentRequest) (Segme
 		prop = SegmentProposal{Raw: o.Input}
 		p, err := segment.ParseProposal(o.Input)
 		if err != nil {
-			prop.Issues = []segment.Issue{{Path: "$", Code: CodeInvalidJSON, Message: err.Error()}}
+			prop.Issues = []segment.Issue{{Path: "$", Code: CodeInvalidJSON, Message: "geçerli JSON değil: " + err.Error()}}
 			return verdict{OutcomeUnparsable, mustJSON(prop.Issues), true}
 		}
 		prop.Segment, prop.UnsupportedCriteria = p.Segment, p.UnsupportedCriteria
@@ -214,7 +214,7 @@ func (e *Engine) StreamContent(ctx context.Context, req ContentRequest, onDelta 
 			EmailBody    *string `json:"email_body"`
 		}
 		if err := decodeStrict(o.Input, &in); err != nil {
-			prop.Issues = []content.Issue{{Field: "$", Code: CodeInvalidJSON, Severity: content.SeverityError, Message: err.Error()}}
+			prop.Issues = []content.Issue{{Field: "$", Code: CodeInvalidJSON, Severity: content.SeverityError, Message: "geçerli JSON değil: " + err.Error()}}
 			return verdict{OutcomeUnparsable, mustJSON(prop.Issues), true}
 		}
 		var issues []content.Issue
@@ -266,11 +266,11 @@ func requireField(p *string, field string) []content.Issue {
 	if p != nil {
 		return nil
 	}
-	return []content.Issue{{Field: field, Code: "field_missing", Severity: content.SeverityError, Message: field + " is required for a requested channel"}}
+	return []content.Issue{{Field: field, Code: "field_missing", Severity: content.SeverityError, Message: field + " istenen bir kanal için zorunlu"}}
 }
 
 func unrequested(field string) content.Issue {
-	return content.Issue{Field: field, Code: "field_not_requested", Severity: content.SeverityError, Message: "this channel was not requested; omit its fields"}
+	return content.Issue{Field: field, Code: "field_not_requested", Severity: content.SeverityError, Message: "bu kanal istenmedi; alanlarını boş bırakın"}
 }
 
 func errorsOnly(in []content.Issue) []content.Issue {

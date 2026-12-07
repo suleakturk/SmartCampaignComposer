@@ -208,16 +208,16 @@ func (s *Service) Deliveries(ctx context.Context, id string, f DeliveryFilter) (
 		return DeliveryPage{}, err
 	}
 	if f.Status != "" && !slices.Contains(deliveryStatuses, f.Status) {
-		return DeliveryPage{}, errf(CodeBadRequest, nil, "unknown status %q", f.Status)
+		return DeliveryPage{}, errf(CodeBadRequest, nil, "bilinmeyen durum %q", f.Status)
 	}
 	if f.Channel != "" && f.Channel != "sms" && f.Channel != "email" {
-		return DeliveryPage{}, errf(CodeBadRequest, nil, "unknown channel %q", f.Channel)
+		return DeliveryPage{}, errf(CodeBadRequest, nil, "bilinmeyen kanal %q", f.Channel)
 	}
 	if f.FinalReason != "" && !slices.Contains(finalReasons, f.FinalReason) {
-		return DeliveryPage{}, errf(CodeBadRequest, nil, "unknown final_reason %q", f.FinalReason)
+		return DeliveryPage{}, errf(CodeBadRequest, nil, "bilinmeyen final_reason %q", f.FinalReason)
 	}
 	if f.Cursor != "" && !validUUID(f.Cursor) {
-		return DeliveryPage{}, errf(CodeBadRequest, nil, "invalid cursor")
+		return DeliveryPage{}, errf(CodeBadRequest, nil, "geçersiz imleç")
 	}
 	limit := f.Limit
 	if limit < 1 || limit > 200 {
@@ -271,7 +271,7 @@ func (s *Service) Attempts(ctx context.Context, campaignID, deliveryID string) (
 		return nil, err
 	}
 	if !validUUID(deliveryID) {
-		return nil, errf(CodeNotFound, nil, "delivery %q not found", deliveryID)
+		return nil, errf(CodeNotFound, nil, "%q teslimatı bulunamadı", deliveryID)
 	}
 	var exists bool
 	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deliveries WHERE id = $1 AND campaign_id = $2)`,
@@ -279,7 +279,7 @@ func (s *Service) Attempts(ctx context.Context, campaignID, deliveryID string) (
 		return nil, fmt.Errorf("find delivery: %w", err)
 	}
 	if !exists {
-		return nil, errf(CodeNotFound, nil, "delivery %q not found in this campaign", deliveryID)
+		return nil, errf(CodeNotFound, nil, "%q teslimatı bu kampanyada bulunamadı", deliveryID)
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT attempt_no, started_at, finished_at, outcome, http_status, error, latency_ms

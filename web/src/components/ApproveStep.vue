@@ -34,6 +34,10 @@ const diff = computed(() =>
 const violations = computed(() =>
   store.error?.code === 'RECIPIENT_LIMIT_EXCEEDED' ? recipientViolations(store.error.details) : null,
 )
+// Every sample is a length violation: say so; otherwise stay general.
+const onlyLength = computed(
+  () => !!violations.value && violations.value.samples.every((v) => v.code.endsWith('_too_long')),
+)
 const validationIssues = computed(() =>
   store.error?.code === 'VALIDATION_FAILED' && Array.isArray(store.error.details)
     ? (store.error.details as { code: string; message: string }[])
@@ -172,22 +176,24 @@ onMounted(() => {
       />
     </template>
 
-    <ErrorBanner :error="store.error" />
-    <div
+    <ErrorBanner
+      v-if="!violations"
+      :error="store.error"
+    />
+    <p
       v-if="violations"
       class="notice tone-danger"
+      role="alert"
+      :data-code="store.error?.code"
       data-test="approve-violations"
     >
-      {{ fmt(violations.count) }} alıcının mesajı kuralları aşıyor; hiçbir mesaj kuyruğa alınmadı.
-      <ul>
-        <li
-          v-for="v in violations.samples"
-          :key="`${v.user_id}-${v.channel}-${v.field}`"
-        >
-          #{{ v.user_id }} · {{ v.channel }} · {{ v.message }} <code class="muted">{{ v.code }}</code>
-        </li>
-      </ul>
-    </div>
+      <template v-if="onlyLength">
+        {{ fmt(violations.count) }} alıcının mesajı karakter sınırını aşıyor; hiçbir mesaj gönderilmedi. Metni kısaltıp tekrar deneyin.
+      </template>
+      <template v-else>
+        {{ fmt(violations.count) }} alıcının mesajı kurallara uymuyor; hiçbir mesaj gönderilmedi. İçeriği düzeltip tekrar deneyin.
+      </template>
+    </p>
     <IssueList :issues="validationIssues" />
 
     <div

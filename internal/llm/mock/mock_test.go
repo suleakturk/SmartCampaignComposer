@@ -70,6 +70,43 @@ func TestSegmentFixture_ReflectsBrief(t *testing.T) {
 	}
 }
 
+// The event window follows an explicit "N gün" in the brief, defaults to 30
+// without one and stays inside the range the validator accepts.
+func TestSegmentFixture_WindowFromBrief(t *testing.T) {
+	for _, tc := range []struct {
+		brief string
+		want  int
+	}{
+		{"son 5 günde sepetine ürün ekleyip satın almayan müşterilere %49 indirim", 5},
+		{"Son 14 Gün içinde sepete ekleyip satın almayanlar", 14},
+		{"sepete ekleyip satın almayanlar, 7gün", 7},
+		{"İstanbul'da sepete ekleyip satın almayanlar", 30},
+		{"son 0 günde sepet, satın almayan", 1},
+		{"son 1000 günde sepet, satın almayan", 365},
+		{"son 99999999999999999999 günde sepet, satın almayan", 365},
+	} {
+		t.Run(tc.brief, func(t *testing.T) {
+			p, su, err := eng(mock.New()).GenerateSegment(context.Background(), llm.SegmentRequest{Brief: tc.brief, Cities: cities})
+			if err != nil || !p.Valid() || len(su.Attempts) != 1 {
+				t.Fatalf("err = %v, issues = %v, attempts = %d", err, p.Issues, len(su.Attempts))
+			}
+			n := 0
+			for _, c := range p.Segment.Children {
+				if c.Field != "cart_add" && c.Field != "purchase" {
+					continue
+				}
+				n++
+				if c.WithinDays == nil || *c.WithinDays != tc.want {
+					t.Errorf("%s within_days = %v, want %d (%s)", c.Field, c.WithinDays, tc.want, p.Raw)
+				}
+			}
+			if n != 2 {
+				t.Errorf("want cart_add and purchase conditions, got %s", p.Raw)
+			}
+		})
+	}
+}
+
 func TestContentFixture_UsesOnlyBriefLinkAndCoupon(t *testing.T) {
 	brief := "Link: https://shop.example.com/sepet Kupon kodu: SEPET30"
 	p, _, err := eng(mock.New()).StreamContent(context.Background(), llm.ContentRequest{Brief: brief, Channels: []content.Channel{content.SMS, content.Email}}, nil)

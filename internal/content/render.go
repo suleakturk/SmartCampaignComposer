@@ -31,7 +31,7 @@ func (v Values) get(name string) string {
 type MissingValueError struct{ Variable string }
 
 func (e *MissingValueError) Error() string {
-	return fmt.Sprintf("no value for variable %q", e.Variable)
+	return fmt.Sprintf("%q değişkeninin değeri yok", e.Variable)
 }
 
 // Render fills the template in one pass. Values are inserted as plain text

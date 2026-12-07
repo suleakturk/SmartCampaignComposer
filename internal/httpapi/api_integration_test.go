@@ -422,7 +422,7 @@ func TestAPI_InternalErrorsAreOpaque(t *testing.T) {
 	a.env.Pool.Close() // every query now fails
 	r := a.do("GET", "/api/v1/campaigns", nil)
 	code, e := r.errorCode(t)
-	if r.Status != 500 || code != "INTERNAL" || e["message"] != "internal error" {
+	if r.Status != 500 || code != "INTERNAL" || e["message"] != "iç sunucu hatası" {
 		t.Errorf("%d %s", r.Status, r.Body)
 	}
 }

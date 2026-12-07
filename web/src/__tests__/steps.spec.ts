@@ -64,7 +64,7 @@ describe('SegmentStep', () => {
     await w.get('[data-test="generate"]').trigger('click')
     await flush()
     expect(w.find('[data-test="not-saved"]').exists()).toBe(true)
-    expect(w.get('[data-test="issue"]').text()).toContain('unknown_city')
+    expect(w.get('[data-test="issue"]').attributes('data-code')).toBe('unknown_city')
     expect((w.get('[data-test="segment-json"]').element as unknown as { value: string; readOnly: boolean }).value).toContain('atlantis')
   })
 
@@ -79,7 +79,7 @@ describe('SegmentStep', () => {
     await w.get('[data-test="save-segment"]').trigger('click')
     await flush()
     expect(calls).toHaveLength(0)
-    expect(w.get('[data-test="issue"]').text()).toContain('invalid_json')
+    expect(w.get('[data-test="issue"]').attributes('data-code')).toBe('invalid_json')
 
     await editor.setValue('{"field":"city","op":"xx","values":["istanbul"]}')
     await w.get('[data-test="save-segment"]').trigger('click')
@@ -88,7 +88,7 @@ describe('SegmentStep', () => {
       method: 'PUT',
       body: { segment: { field: 'city', op: 'xx', values: ['istanbul'] }, base_segment_version: 2 },
     })
-    expect(w.get('[data-test="issue"]').text()).toContain('bad_op')
+    expect(w.get('[data-test="issue"]').attributes('data-code')).toBe('bad_op')
   })
 
   it('an approved campaign cannot be changed', () => {
@@ -152,7 +152,7 @@ describe('ContentStep', () => {
     const sms = w.get('[data-test="sms-body"]').element as unknown as { value: string; readOnly: boolean }
     expect(sms.value).toBe('Merhaba {{first_name}}')
     expect(sms.readOnly).toBe(true)
-    expect(w.get('[data-test="repair"]').text()).toContain('sms_too_long')
+    expect(w.get('[data-test="repair"] [data-test="issue"]').attributes('data-code')).toBe('sms_too_long')
     expect(w.get('[data-test="attempt"]').text()).toBe('Deneme 2')
 
     release()
@@ -182,7 +182,7 @@ describe('ContentStep', () => {
       email_body: 'Merhaba {{first_name}}',
       base_content_version: 3,
     })
-    expect(w.get('[data-test="issue"]').text()).toContain('coupon_not_in_brief')
+    expect(w.get('[data-test="issue"]').attributes('data-code')).toBe('coupon_not_in_brief')
     expect(w.get('[data-test="error"]').attributes('data-code')).toBe('VALIDATION_FAILED')
   })
 })

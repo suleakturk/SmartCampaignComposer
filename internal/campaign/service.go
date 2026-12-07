@@ -67,14 +67,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Campaign, error) 
 	name, brief := strings.TrimSpace(in.Name), strings.TrimSpace(in.Brief)
 	var problems []string
 	if name == "" || utf8.RuneCountInString(name) > MaxNameLen {
-		problems = append(problems, fmt.Sprintf("name is required and at most %d characters", MaxNameLen))
+		problems = append(problems, fmt.Sprintf("ad zorunlu ve en fazla %d karakter olabilir", MaxNameLen))
 	}
 	if brief == "" || utf8.RuneCountInString(brief) > MaxBriefLen {
-		problems = append(problems, fmt.Sprintf("brief is required and at most %d characters", MaxBriefLen))
+		problems = append(problems, fmt.Sprintf("brif zorunlu ve en fazla %d karakter olabilir", MaxBriefLen))
 	}
 	channels := dedupChannels(in.Channels)
 	if len(channels) == 0 {
-		problems = append(problems, `channels must be a non-empty list of "sms" and/or "email"`)
+		problems = append(problems, `kanallar "sms" ve/veya "email" içeren boş olmayan bir liste olmalı`)
 	}
 	if len(problems) > 0 {
 		return Campaign{}, errf(CodeBadRequest, problems, "%s", strings.Join(problems, "; "))
@@ -173,7 +173,7 @@ func dbNow(ctx context.Context, q Querier) (time.Time, error) {
 
 func parseSegment(raw json.RawMessage) (segment.Node, error) {
 	if len(raw) == 0 {
-		return segment.Node{}, errf(CodeInvalidState, nil, "the campaign has no segment yet")
+		return segment.Node{}, errf(CodeInvalidState, nil, "kampanyanın henüz kitlesi yok")
 	}
 	n, err := segment.Parse(raw)
 	if err != nil {
@@ -184,7 +184,7 @@ func parseSegment(raw json.RawMessage) (segment.Node, error) {
 
 func requireEditable(c Campaign) error {
 	if !c.editable() {
-		return errf(CodeInvalidState, nil, "campaign is %s; its definition can no longer change", c.Status)
+		return errf(CodeInvalidState, nil, "kampanya durumu %q; tanımı artık değiştirilemez", c.Status)
 	}
 	return nil
 }
@@ -195,9 +195,9 @@ func llmError(err error) error {
 	case errors.Is(err, context.Canceled):
 		return err
 	case errors.Is(err, llm.ErrTimeout):
-		return errf(CodeLLMTimeout, nil, "the language model did not answer in time")
+		return errf(CodeLLMTimeout, nil, "dil modeli zamanında yanıt vermedi")
 	default:
-		return errf(CodeLLMFailed, nil, "the language model call failed")
+		return errf(CodeLLMFailed, nil, "dil modeli çağrısı başarısız oldu")
 	}
 }
 
@@ -374,7 +374,7 @@ func (s *Service) saveSegment(ctx context.Context, id string, baseVersion int, n
 	}
 	if c.SegmentVersion != baseVersion {
 		return Campaign{}, errf(CodeVersionMismatch, map[string]int{"current_segment_version": c.SegmentVersion},
-			"segment_version is %d, not %d", c.SegmentVersion, baseVersion)
+			"segment_version %d, %d değil", c.SegmentVersion, baseVersion)
 	}
 	c, err = scanCampaign(tx.QueryRow(ctx, `
 		UPDATE campaigns SET segment = $2, segment_explanation = $3, segment_version = segment_version + 1,
@@ -407,14 +407,14 @@ func (s *Service) PutSegment(ctx context.Context, id string, in PutSegmentInput)
 	node, err := segment.Parse(in.Segment)
 	if err != nil {
 		return SegmentResult{}, errf(CodeValidationFailed,
-			[]segment.Issue{{Path: "$", Code: llm.CodeInvalidJSON, Message: err.Error()}}, "segment is not valid JSON: %v", err)
+			[]segment.Issue{{Path: "$", Code: llm.CodeInvalidJSON, Message: "geçerli JSON değil: " + err.Error()}}, "segment geçerli JSON değil: %v", err)
 	}
 	cities, err := s.cities(ctx, s.pool)
 	if err != nil {
 		return SegmentResult{}, err
 	}
 	if issues := segment.Validate(node, citySet(cities)); len(issues) > 0 {
-		return SegmentResult{}, errf(CodeValidationFailed, issues, "segment has %d problem(s)", len(issues))
+		return SegmentResult{}, errf(CodeValidationFailed, issues, "segmentte %d sorun var", len(issues))
 	}
 	expl := segment.Explain(node, cityNames(cities))
 	saved, err := s.saveSegment(ctx, id, in.BaseSegmentVersion, node, expl)

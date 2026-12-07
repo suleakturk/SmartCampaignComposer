@@ -721,7 +721,7 @@ type Provider interface {
 
 ## 10. API taslağı
 
-> **Faz 6 durumu:** Aşağıdaki uç noktalar uygulandı (`internal/httpapi`); ayrıca `GET /info`, `GET /campaigns/{id}/stats`, `GET /campaigns/{id}/stream` (SSE: aralıklı `stats`, sonda `end`), `GET /campaigns/{id}/deliveries` (keyset imleç) ve `GET /campaigns/{id}/deliveries/{did}/attempts` vardır. Kimlik doğrulama yoktur. 500 yanıtı opaktır (`internal error`).
+> **Faz 6 durumu:** Aşağıdaki uç noktalar uygulandı (`internal/httpapi`); ayrıca `GET /info`, `GET /campaigns/{id}/stats`, `GET /campaigns/{id}/stream` (SSE: aralıklı `stats`, sonda `end`), `GET /campaigns/{id}/deliveries` (keyset imleç) ve `GET /campaigns/{id}/deliveries/{did}/attempts` vardır. Kimlik doğrulama yoktur. 500 yanıtı opaktır (`iç sunucu hatası`).
 
 Taban yol: `/api/v1`. Hata gövdesi: `{ "error": { "code", "message", "details" } }`.
 

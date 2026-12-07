@@ -51,7 +51,7 @@ func classify(logger *slog.Logger, r *http.Request, err error) (int, errorPayloa
 		return statusFor(ce.Code), errorPayload{Code: string(ce.Code), Message: ce.Message, Details: ce.Details}
 	}
 	logger.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-	return http.StatusInternalServerError, errorPayload{Code: "INTERNAL", Message: "internal error"}
+	return http.StatusInternalServerError, errorPayload{Code: "INTERNAL", Message: "iç sunucu hatası"}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -82,10 +82,10 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return badRequest("request body is not valid JSON for this endpoint: " + err.Error())
+		return badRequest("istek gövdesi bu uç nokta için geçerli JSON değil: " + err.Error())
 	}
 	if dec.More() {
-		return badRequest("request body has data after the JSON object")
+		return badRequest("istek gövdesinde JSON nesnesinden sonra veri var")
 	}
 	return nil
 }

@@ -176,11 +176,29 @@ describe('ApproveStep', () => {
     await w.get('[data-test="confirm"]').trigger('click')
     await flush()
     expect(w.find('[data-test="approved"]').exists()).toBe(false)
-    expect(w.get('[data-test="error"]').attributes('data-code')).toBe('RECIPIENT_LIMIT_EXCEEDED')
-    expect(w.get('[data-test="approve-violations"]').text()).toContain('3 alıcının')
-    expect(w.get('[data-test="approve-violations"]').text()).toContain('#42')
+    // One short sentence: no second banner, no per-recipient list, no codes.
+    expect(w.find('[data-test="error"]').exists()).toBe(false)
+    const notice = w.get('[data-test="approve-violations"]')
+    expect(notice.attributes('data-code')).toBe('RECIPIENT_LIMIT_EXCEEDED')
+    expect(notice.text()).toContain('3 alıcının mesajı karakter sınırını aşıyor')
+    expect(notice.text()).not.toContain('#42')
+    expect(notice.text()).not.toContain('sms_too_long')
     // The button is still there: the user can fix the content and try again.
     expect(w.find('[data-test="approve"]').exists()).toBe(true)
+  })
+
+  it('stays general when a recipient breaks a rule other than length', async () => {
+    const samples = [
+      { user_id: 42, channel: 'sms', field: 'sms_body', code: 'sms_too_long', message: '71/70' },
+      { user_id: 43, channel: 'email', field: 'email_subject', code: 'missing_value', message: 'x' },
+    ]
+    routes(() => apiError(422, 'RECIPIENT_LIMIT_EXCEEDED', { count: 2, samples }))
+    const w = mount(ApproveStep)
+    await flush()
+    await w.get('[data-test="approve"]').trigger('click')
+    await w.get('[data-test="confirm"]').trigger('click')
+    await flush()
+    expect(w.get('[data-test="approve-violations"]').text()).toContain('2 alıcının mesajı kurallara uymuyor')
   })
 
   it('lists validation issues of a VALIDATION_FAILED rejection', async () => {
@@ -191,7 +209,11 @@ describe('ApproveStep', () => {
     await w.get('[data-test="approve"]').trigger('click')
     await w.get('[data-test="confirm"]').trigger('click')
     await flush()
-    expect(w.get('[data-test="issue"]').text()).toContain('url_not_in_brief')
+    const issue = w.get('[data-test="issue"]')
+    expect(issue.attributes('data-code')).toBe('url_not_in_brief')
+    // The browser collapses runs of spaces; compare what is displayed.
+    expect(issue.text().replace(/\s+/g, ' ')).toBe('Hata! SMS: link')
+    expect(issue.text()).not.toContain('url_not_in_brief')
   })
 
   it('cannot approve before the content is saved for the current segment', async () => {

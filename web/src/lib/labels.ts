@@ -5,6 +5,13 @@ import type { Bucket, CampaignStatus, Channel, DeliveryStatus, HealthState } fro
 
 export const CHANNEL_LABELS: Record<Channel, string> = { sms: 'SMS', email: 'E-posta' }
 
+// Message fields named in content issues.
+export const FIELD_LABELS: Record<string, string> = {
+  sms_body: 'SMS',
+  email_subject: 'E-posta konusu',
+  email_body: 'E-posta gövdesi',
+}
+
 export const BUCKET_LABELS: Record<Bucket, string> = {
   eligible: 'Uygun',
   no_consent: 'İzin yok',

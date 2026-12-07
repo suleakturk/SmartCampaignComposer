@@ -192,14 +192,14 @@ func TestTypographicWarning(t *testing.T) {
 		mentioning []string
 	}{
 		{"plain text", "Sepetin seni bekliyor", nil, nil},
-		{"right single quote", "Sepetin seni bekliyor’", []string{CodeTypographicUCS2}, []string{"U+2019", `"'"`}},
-		{"ellipsis", "Sepetin seni bekliyor…", []string{CodeTypographicUCS2}, []string{"U+2026", `"..."`}},
-		{"en dash", "Sepet – %30 indirim", []string{CodeTypographicUCS2}, []string{"U+2013"}},
-		{"em dash", "Sepet — indirim", []string{CodeTypographicUCS2}, []string{"U+2014"}},
-		{"curly double quotes", "“Sepetin” seni bekliyor", []string{CodeTypographicUCS2}, []string{"U+201C", "U+201D"}},
-		{"guillemets", "«Sepetin» seni bekliyor", []string{CodeTypographicUCS2}, []string{"U+00AB", "U+00BB"}},
-		{"no-break space", "100 TL indirim", []string{CodeTypographicUCS2}, []string{"U+00A0"}},
-		{"each character is named once", "a’b’c…d…", []string{CodeTypographicUCS2}, []string{"U+2019", "U+2026"}},
+		{"right single quote", "Sepetin seni bekliyor’", []string{CodeTypographicUCS2}, []string{`"’"`, `"'"`}},
+		{"ellipsis", "Sepetin seni bekliyor…", []string{CodeTypographicUCS2}, []string{`"…"`, `"..."`}},
+		{"en dash", "Sepet – %30 indirim", []string{CodeTypographicUCS2}, []string{`"–"`}},
+		{"em dash", "Sepet — indirim", []string{CodeTypographicUCS2}, []string{`"—"`}},
+		{"curly double quotes", "“Sepetin” seni bekliyor", []string{CodeTypographicUCS2}, []string{`"“"`, `"”"`}},
+		{"guillemets", "«Sepetin» seni bekliyor", []string{CodeTypographicUCS2}, []string{`"«"`, `"»"`}},
+		{"no-break space", "100 TL indirim", []string{CodeTypographicUCS2}, []string{"bölünmez boşluk"}},
+		{"each character is named once", "a’b’c…d…", []string{CodeTypographicUCS2}, []string{`"’"`, `"…"`}},
 		{"already UCS-2 because of ş: no warning", "Sepetin şimdi seni bekliyor’", nil, nil},
 		{"already UCS-2 because of an emoji: no warning", "Sepetin 😀 seni bekliyor…", nil, nil},
 		{"ASCII apostrophe and hyphen are fine", "Sepet'in seni bekliyor - indirim...", nil, nil},
@@ -224,7 +224,7 @@ func TestTypographicWarning(t *testing.T) {
 	}
 	// once per character, however often it occurs
 	issues := ValidateSMS("a’b’c’", Options{})
-	if len(issues) != 1 || strings.Count(issues[0].Message, "U+2019") != 1 {
+	if len(issues) != 1 || strings.Count(issues[0].Message, `"’"`) != 1 {
 		t.Errorf("issues = %v", issues)
 	}
 }

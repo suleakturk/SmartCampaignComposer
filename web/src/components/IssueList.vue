@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Validation issues from the server: content issues carry a severity and a
-// field, segment issues a JSON path. Errors first.
+// field, segment issues a JSON path. Errors first. The stable code stays in
+// data-code for tests and debugging; the user reads the message only.
 import { computed } from 'vue'
+import { FIELD_LABELS } from '@/lib/labels'
 
 interface AnyIssue {
   code: string
@@ -32,12 +34,13 @@ const sorted = computed(() =>
         :key="n"
         :class="i.severity === 'warning' ? 'tone-warn' : 'tone-danger'"
         :data-severity="i.severity ?? 'error'"
+        :data-code="i.code"
         data-test="issue"
       >
-        <strong>{{ i.severity === 'warning' ? 'Uyarı' : 'Hata' }}</strong>
-        <code v-if="i.field || i.path">{{ i.field ?? i.path }}</code>
+        <strong>{{ i.severity === 'warning' ? 'Uyarı!' : 'Hata!' }}</strong>{{ ' ' }}
+        <span v-if="i.field">{{ FIELD_LABELS[i.field] ?? i.field }}: </span>
+        <code v-else-if="i.path">{{ i.path }}</code>
         {{ i.message }}
-        <code class="muted">{{ i.code }}</code>
       </li>
     </ul>
   </div>

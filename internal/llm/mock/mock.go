@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"smartcampaigncomposer/internal/llm"
+	"smartcampaigncomposer/internal/segment"
 )
 
 // Scenario decides the model's answer for call number call (1-based, counted
@@ -109,7 +111,27 @@ func (b *Backend) Generate(ctx context.Context, t llm.Turn) (llm.Output, error) 
 var (
 	urlRE    = regexp.MustCompile(`https?://[^\s,;)]+`)
 	couponRE = regexp.MustCompile(`\b[A-Z][A-Z0-9]*[0-9][A-Z0-9]*\b`)
+	daysRE   = regexp.MustCompile(`(\d+)\s*gün`)
 )
+
+// defaultWithinDays is the event window when the brief names no "N gün".
+const defaultWithinDays = 30
+
+// windowDays reads the first "N gün" in the (lower-cased) brief, such as
+// "son 5 günde", and clamps it to the range the segment validator accepts.
+// It reads a number the brief states; it does not interpret phrases like
+// "geçen hafta".
+func windowDays(brief string) int {
+	m := daysRE.FindStringSubmatch(brief)
+	if m == nil {
+		return defaultWithinDays
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return segment.MaxWithinDays // too many digits for an int
+	}
+	return max(segment.MinWithinDays, min(n, segment.MaxWithinDays))
+}
 
 // fixture builds a plausible answer from the brief by keyword. It is a test
 // double, not a language model.
@@ -135,11 +157,12 @@ func segmentFixture(t llm.Turn) (json.RawMessage, error) {
 	if len(codes) > 0 {
 		conds = append(conds, map[string]any{"field": "city", "op": "in", "values": codes})
 	}
+	days := windowDays(brief)
 	if strings.Contains(brief, "sepet") {
-		conds = append(conds, map[string]any{"field": "cart_add", "op": "performed", "within_days": 30})
+		conds = append(conds, map[string]any{"field": "cart_add", "op": "performed", "within_days": days})
 	}
 	if strings.Contains(brief, "satın alma") || strings.Contains(brief, "almamış") || strings.Contains(brief, "almayan") {
-		conds = append(conds, map[string]any{"field": "purchase", "op": "not_performed", "within_days": 30})
+		conds = append(conds, map[string]any{"field": "purchase", "op": "not_performed", "within_days": days})
 	}
 	unsupported := []string{}
 	if strings.Contains(brief, "yaş") {

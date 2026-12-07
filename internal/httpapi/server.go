@@ -73,7 +73,7 @@ func (s *Server) recoverer(next http.HandlerFunc) http.HandlerFunc {
 					panic(v)
 				}
 				s.logger.Error("handler panic", "path", r.URL.Path, "panic", fmt.Sprint(v))
-				writeJSON(w, http.StatusInternalServerError, errorBody{Error: errorPayload{Code: "INTERNAL", Message: "internal error"}})
+				writeJSON(w, http.StatusInternalServerError, errorBody{Error: errorPayload{Code: "INTERNAL", Message: "iç sunucu hatası"}})
 			}
 		}()
 		next(w, r)
@@ -209,7 +209,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("user_id"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 {
-			s.writeError(w, r, badRequest("user_id must be a positive integer"))
+			s.writeError(w, r, badRequest("user_id pozitif bir tam sayı olmalı"))
 			return
 		}
 		userID = n

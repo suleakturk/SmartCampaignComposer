@@ -181,7 +181,7 @@ func briefIssues(field string, t *Template, brief string) []Issue {
 		seen[l] = true
 		if !linkAllowed(l, briefLinks) {
 			issues = append(issues, issue(field, CodeURLNotInBrief, SeverityError,
-				"URL %q is not in the campaign brief; links must come from the brief", strings.TrimRight(u, ".,;:!?")))
+				"%q bağlantısı kampanya brifinde yok; bağlantılar yalnızca briften gelebilir", strings.TrimRight(u, ".,;:!?")))
 		}
 	}
 
@@ -196,7 +196,7 @@ func briefIssues(field string, t *Template, brief string) []Issue {
 		}
 		flagged[code] = true
 		issues = append(issues, issue(field, CodeCouponNotInBrief, SeverityError,
-			"coupon code %q is not in the campaign brief; codes must come from the brief", code))
+			"%q kupon kodu kampanya brifinde yok; kodlar yalnızca briften gelebilir", code))
 	}
 	for _, code := range lookalikeCodes(text) {
 		if flagged[code] || briefTokens[strings.ToUpper(code)] {
@@ -204,7 +204,7 @@ func briefIssues(field string, t *Template, brief string) []Issue {
 		}
 		flagged[code] = true
 		issues = append(issues, issue(field, CodePossibleCouponInBrief, SeverityWarning,
-			"%q looks like a coupon code and is not in the campaign brief; remove it unless it is a real code from the brief", code))
+			"%q bir kupon koduna benziyor ama kampanya brifinde yok; briften gelen gerçek bir kod değilse kaldırın", code))
 	}
 	return issues
 }

@@ -47,7 +47,7 @@ Stop with `docker compose down`; to delete the database as well, use `docker com
 4. **Preview and approval:** The rendered text for a sample recipient and audience-wide statistics are shown. After the confirmation dialog, the recipients and their personalised messages are stored as an immutable snapshot.
 5. **Monitoring:** Live counters, throughput, a breakdown of failure reasons, the delivery list with attempt history, delivery health and the owner of each channel lock. The campaign can be cancelled while it is sending.
 
-The `mock` provider builds a deterministic proposal from keywords in the brief (`sepet`, `satın alma`/`almayan`, `yaş`, city names and codes). It never calls a real model, but the real streaming, validation and repair-loop code still runs.
+The `mock` provider builds a deterministic proposal from keywords in the brief (`sepet`, `satın alma`/`almayan`, `yaş`, city names and codes). The event window is the first explicit "N gün" in the brief (for example "son 5 günde"), clamped to 1–365, and 30 days when there is none; it does not interpret phrases such as "geçen hafta". It never calls a real model, but the real streaming, validation and repair-loop code still runs.
 
 **Trying chaos:** `mock-provider` can produce errors, delays and 429s. For example, in `.env`:
 

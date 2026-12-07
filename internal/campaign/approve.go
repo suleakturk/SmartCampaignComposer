@@ -87,17 +87,17 @@ func (s *Service) approveOnce(ctx context.Context, id string, in ApproveInput) (
 		}
 		return ApproveResult{}, errf(CodeAlreadyApproved, map[string]any{
 			"approved_segment_version": c.ApprovedSegmentVersion, "approved_content_version": c.ApprovedContentVersion,
-		}, "campaign is already approved with different versions")
+		}, "kampanya farklı sürümlerle zaten onaylanmış")
 	case StatusCancelled:
-		return ApproveResult{}, errf(CodeInvalidState, nil, "campaign is cancelled")
+		return ApproveResult{}, errf(CodeInvalidState, nil, "kampanya iptal edilmiş")
 	case StatusContentReady:
 	default:
-		return ApproveResult{}, errf(CodeInvalidState, nil, "campaign is %s; it needs a segment and content first", c.Status)
+		return ApproveResult{}, errf(CodeInvalidState, nil, "kampanya durumu %q; önce kitle ve içerik gerekli", c.Status)
 	}
 	if c.SegmentVersion != in.SegmentVersion || c.ContentVersion != in.ContentVersion {
 		return ApproveResult{}, errf(CodeVersionMismatch, map[string]int{
 			"current_segment_version": c.SegmentVersion, "current_content_version": c.ContentVersion,
-		}, "the campaign changed: segment_version %d, content_version %d", c.SegmentVersion, c.ContentVersion)
+		}, "kampanya değişti: segment_version %d, content_version %d", c.SegmentVersion, c.ContentVersion)
 	}
 
 	// 2. Re-validate the stored definition on the server.
@@ -110,7 +110,7 @@ func (s *Service) approveOnce(ctx context.Context, id string, in ApproveInput) (
 		return ApproveResult{}, err
 	}
 	if issues := segment.Validate(node, citySet(cities)); len(issues) > 0 {
-		return ApproveResult{}, errf(CodeValidationFailed, issues, "segment has %d problem(s)", len(issues))
+		return ApproveResult{}, errf(CodeValidationFailed, issues, "segmentte %d sorun var", len(issues))
 	}
 	maxLen, err := maxValueLens(ctx, tx, c)
 	if err != nil {
@@ -118,7 +118,7 @@ func (s *Service) approveOnce(ctx context.Context, id string, in ApproveInput) (
 	}
 	fields := contentFields{deref(c.SMSBody), deref(c.EmailSubject), deref(c.EmailBody)}
 	if issues := validateContent(c, fields, maxLen); content.HasErrors(issues) {
-		return ApproveResult{}, errf(CodeValidationFailed, issues, "content has %d problem(s)", len(issues))
+		return ApproveResult{}, errf(CodeValidationFailed, issues, "içerikte %d sorun var", len(issues))
 	}
 
 	// 3. and 4. Buckets, recipients, exact render and check of every one.
@@ -138,14 +138,14 @@ func (s *Service) approveOnce(ctx context.Context, id string, in ApproveInput) (
 		samples := violations[:min(len(violations), maxViolationSamples)]
 		return ApproveResult{}, errf(CodeRecipientLimit,
 			map[string]any{"count": len(violations), "samples": samples},
-			"%d recipient message(s) break a rule; nothing was approved", len(violations))
+			"%d alıcının mesajı bir kuralı ihlal ediyor; hiçbir şey onaylanmadı", len(violations))
 	}
 	total := 0
 	for _, ps := range batch {
 		total += len(ps)
 	}
 	if total == 0 {
-		return ApproveResult{}, errf(CodeEmptyAudience, nil, "no recipient is eligible on any channel")
+		return ApproveResult{}, errf(CodeEmptyAudience, nil, "hiçbir kanalda uygun alıcı yok")
 	}
 
 	// 5. The snapshot.
@@ -280,7 +280,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (Campaign, error) {
 		return c, nil
 	}
 	if c.Status != StatusSending {
-		return Campaign{}, errf(CodeInvalidState, nil, "campaign is %s; only a sending campaign can be cancelled", c.Status)
+		return Campaign{}, errf(CodeInvalidState, nil, "kampanya durumu %q; yalnızca gönderilmekte olan bir kampanya iptal edilebilir", c.Status)
 	}
 	done, err := delivery.CancelCampaign(ctx, s.pool, c.ID)
 	if err != nil {
@@ -291,7 +291,7 @@ func (s *Service) Cancel(ctx context.Context, id string) (Campaign, error) {
 		return Campaign{}, err
 	}
 	if !done && c.Status != StatusCancelled {
-		return Campaign{}, errf(CodeInvalidState, nil, "campaign is %s; it finished before it could be cancelled", c.Status)
+		return Campaign{}, errf(CodeInvalidState, nil, "kampanya durumu %q; iptal edilemeden tamamlandı", c.Status)
 	}
 	return c, nil
 }
