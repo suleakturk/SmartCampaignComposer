@@ -1,4 +1,4 @@
-// The five steps of the campaign flow described in the case study, which of
+// The five steps of the campaign flow, which of
 // them a campaign may open, and the hash route that keeps the open campaign
 // and step across a page reload (no router dependency; see docs/PROGRESS.md).
 import type { Campaign } from './api/types'

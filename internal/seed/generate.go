@@ -257,7 +257,7 @@ func (g *generator) consents(u User) []Consent {
 
 // events produces page views, cart additions and purchases. About 45% of
 // users added to cart in the last 60 days; half of those bought afterwards,
-// the rest are cart abandoners (the case study's example audience).
+// the rest are cart abandoners (the example brief's audience).
 func (g *generator) events(u User) []Event {
 	var out []Event
 	for range g.rng.IntN(9) {

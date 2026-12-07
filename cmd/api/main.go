@@ -2,7 +2,7 @@
 //
 // It serves the campaign REST/SSE API (internal/httpapi), liveness, readiness,
 // delivery health and metrics. The API has no authentication and is for the
-// case-study demo only.
+// demo only.
 package main
 
 import (

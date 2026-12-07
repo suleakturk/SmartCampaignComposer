@@ -12,7 +12,7 @@
 
 ## 1. Project purpose
 
-Smart Campaign Composer is the **Insider One — AI Developer Case Study (2026)**. It is an end-to-end system in which a marketer writes a campaign request in natural language, and the system:
+Smart Campaign Composer is an end-to-end system in which a marketer writes a campaign request in natural language, and the system:
 
 1. turns the brief into a **target audience segment** with Claude, validates it in the backend and shows how many people it reaches;
 2. generates **SMS and email content** with Claude, streamed to the UI;

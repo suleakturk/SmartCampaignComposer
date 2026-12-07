@@ -28,7 +28,7 @@ func event(field, op string, days int) Node {
 
 func group(op string, children ...Node) Node { return Node{Op: op, Children: children} }
 
-// briefSegment is the example from the case: Istanbul, added to cart in the
+// briefSegment is the example brief: Istanbul, added to cart in the
 // last 30 days, did not buy.
 func briefSegment() Node {
 	return group(OpAnd,
@@ -63,7 +63,7 @@ func repeat(s string, n int) []string {
 
 func TestValidate_Valid(t *testing.T) {
 	tests := map[string]Node{
-		"case brief":           briefSegment(),
+		"example brief":        briefSegment(),
 		"single condition":     cond(FieldCity, OpEq, "ankara"),
 		"language not_in":      cond(FieldLanguage, OpNotIn, "en"),
 		"page view":            event(FieldPageView, OpPerformed, 1),
@@ -235,7 +235,7 @@ func TestCompile_Golden(t *testing.T) {
 		name string
 		node Node
 	}{
-		{"case_brief", briefSegment()},
+		{"example_brief", briefSegment()},
 		{"city_eq", cond(FieldCity, OpEq, "ankara")},
 		{"city_not_in_or_language", group(OpOr, cond(FieldCity, OpNotIn, "ankara", "izmir"), cond(FieldLanguage, OpEq, "en"))},
 		{"nested_groups", group(OpAnd,
@@ -374,7 +374,7 @@ func TestExplain(t *testing.T) {
 		node Node
 		want string
 	}{
-		{"case brief", briefSegment(), "Kitle: şehir: İstanbul ve son 30 günde sepete ürün eklemiş ve son 30 günde satın alma yapmamış"},
+		{"example brief", briefSegment(), "Kitle: şehir: İstanbul ve son 30 günde sepete ürün eklemiş ve son 30 günde satın alma yapmamış"},
 		{"two cities", cond(FieldCity, OpIn, "istanbul", "ankara"), "Kitle: şehir: İstanbul veya Ankara"},
 		{"not in", cond(FieldCity, OpNotIn, "ankara"), "Kitle: şehir: Ankara dışında"},
 		{"unknown city shown as code", cond(FieldCity, OpEq, "izmir"), "Kitle: şehir: izmir"},

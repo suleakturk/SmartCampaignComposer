@@ -2,7 +2,7 @@
 // (ARCHITECTURE §10). It decodes requests, calls internal/campaign and maps
 // its errors to the error body {"error":{"code","message","details"}}.
 //
-// This API has no authentication and is meant for the case-study demo only.
+// This API has no authentication and is meant for the demo only.
 package httpapi
 
 import (

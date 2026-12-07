@@ -18,7 +18,7 @@ type Stats struct {
 	Consents     map[string]map[string]int // channel -> status -> count
 	Events       map[string]int            // type -> count
 	// CartAbandoners30d: users with a cart_add in the 30 days before the
-	// anchor and no purchase in that window (the case study's example brief).
+	// anchor and no purchase in that window (the example brief).
 	CartAbandoners30d int
 	// UCS2Names: users whose first name contains a character outside GSM-7's
 	// basic set, which forces UCS-2 SMS encoding when personalised.

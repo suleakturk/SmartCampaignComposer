@@ -2,14 +2,14 @@
 
 The single source for current project status. Rules for keeping it current are in [`../CLAUDE.md`](../CLAUDE.md). Phase scope and verification tests are in [`DEVELOPMENT_PLAN.md`](DEVELOPMENT_PLAN.md); design in [`ARCHITECTURE.md`](ARCHITECTURE.md); decisions in [`../DECISIONS.md`](../DECISIONS.md).
 
-Last updated: 2026-12-07, after commit `a570c84`. **Phase 9 (delivery) is done, verified on a clean copy, committed (`c1863bc`, status recorded in `7d3060c`) and pushed.** All phases 0–9 are complete. Post-Phase-9 commits: `ea1db6c` (monitor fix), `95d5d1a` (cancel race recorded in D-18 and ARCHITECTURE §7.6), `c5b0c5c` (final docs and scrubbed exports), `d759405` (README first paragraph, edited by the developer on GitHub), `a570c84` (mock event window from the brief, Turkish and shorter user-facing messages), and the commit that contains this update (UI restyle after the insiderone.com palette, recent campaigns as a table; see "After Phase 9: UI restyle").
+Last updated: 2026-12-07, after commit `c20f6e7`. **Phase 9 (delivery) is done, verified on a clean copy, committed (`c1863bc`, status recorded in `7d3060c`) and pushed.** All phases 0–9 are complete. Post-Phase-9 commits: `ea1db6c` (monitor fix), `95d5d1a` (cancel race recorded in D-18 and ARCHITECTURE §7.6), `c5b0c5c` (final docs and scrubbed exports), `d759405` (README first paragraph, edited by the developer on GitHub), `a570c84` (mock event window from the brief, Turkish and shorter user-facing messages), `c20f6e7` (UI restyle with a new palette, recent campaigns as a table; see "After Phase 9: UI restyle"), and the commit that contains this update (neutral wording in code comments, test names and docs; the golden file `case_brief.golden` is now `example_brief.golden`).
 
 ## Repository state (verified from git)
 
 | Item | Value |
 |---|---|
 | Branch | `main`, tracking `origin/main` |
-| Last commit | The commit that contains this update, directly on top of `a570c84` "fix: read the event window from the brief in the mock; Turkish UI messages" |
+| Last commit | The commit that contains this update, directly on top of `c20f6e7` "feat(web): restyle with a new palette; recent campaigns as a table" |
 | Working tree | Clean after the commit that contains this update |
 | Remote `origin/main` | `origin/main` is at `95d5d1a` (checked with `git fetch` and `git ls-remote origin main` on 2026-12-06; `git rev-list --left-right --count HEAD...origin/main` gave `0 0`): everything up to `95d5d1a` is **pushed**. **The repository is public**: checked without credentials on 2026-12-06, the repository page and `api.github.com/repos/…` answered 200 (`private: false`, `visibility: public`) and `git ls-remote` with the credential helper disabled returned `95d5d1a`. An earlier check the same day had answered 404 for the page and the Actions API; the cause was not found (the visibility read now shows public) |
 | Remote | `https://github.com/suleakturk/SmartCampaignComposer.git` |
@@ -43,7 +43,8 @@ Commits so far:
 | `c5b0c5c` | Docs after the final review: this file, `README.md` (cancel race limitation), `ai-sessions/README.md`, `.gitignore`; `ai-sessions/scrub_exports.py` and six scrubbed export zips |
 | `d759405` | `README.md` first paragraph: case-study label removed (developer, on GitHub) |
 | `a570c84` | Mock event window from the brief; Turkish, shorter user-facing messages (27 files, see "After Phase 9: mock window and Turkish messages") |
-| (this commit) | UI restyle and recent campaigns table (8 files, see "After Phase 9: UI restyle") |
+| `c20f6e7` | UI restyle and recent campaigns table (8 files, see "After Phase 9: UI restyle") |
+| (this commit) | Neutral wording in code comments, test names and docs; `ai-sessions/` untouched |
 
 ## Phase status
 
@@ -169,7 +170,7 @@ Commits so far:
 - **Verified (2026-12-07):** `make lint` 0 issues; Go `-tags integration -race` all packages `ok` (after the last message edits only `content`, `llm/...`, `campaign/...`, `httpapi` were rerun, all `ok`); one non-race `-json` run counted 306 top-level tests and 593 subtests with one failure in the timing test `TestDispatch_TwoChannelsAtOnceKeepSeparateLimits` (e-mail took 5.0 s, want ~3.1 s), which passed in the `-race` run and in three isolated reruns; `make web-test` 13 files, **106 tests**, 0 failures. Browser check on the rebuilt compose stack (built-in browser, mock model): "son 5 günde" → rule with 5 days; no number → 30 days; over-long SMS, UCS-2 risk and typographic warnings show the new texts; an approval with 30 UCS-2 violations is rejected with the one-sentence notice and nothing is queued. Two test campaigns ("Doğrulama 5 gün", "Doğrulama SMS") were left in the local database. CI for this commit: not observed.
 
 ### After Phase 9: UI restyle (2026-12-07)
-- **Palette after insiderone.com** (colours read from the site's computed styles; no logo or name used): dark top bar (`#18181b`), cream surface (`#f6f3ee`/`#efebe4`), plum ink (`#261a28`), orange-red accent and gradient (`#ff6126 → #e92e2f`) for primary buttons, the active step, focus rings and the progress bar. Font Figtree, self-hosted through the new dependency `@fontsource-variable/figtree` (no request to a font CDN). All of it is in the global style block of `web/src/App.vue`; the header moved into a full-width top bar.
+- **New palette:** dark top bar (`#18181b`), cream surface (`#f6f3ee`/`#efebe4`), plum ink (`#261a28`), orange-red accent and gradient (`#ff6126 → #e92e2f`) for primary buttons, the active step, focus rings and the progress bar. Font Figtree, self-hosted through the new dependency `@fontsource-variable/figtree` (no request to a font CDN). All of it is in the global style block of `web/src/App.vue`; the header moved into a full-width top bar.
 - **Status badges** have one colour per campaign status (`status--<status>`) in the campaign header, the recent list and the monitor.
 - **Recent campaigns** (`BriefForm.vue`) is a table: name with a one-line brief, status badge, channel chips, creation time (`tr-TR`), "Aç →"; the whole row opens the campaign; brief and date columns hide below 640 px. New test in `App.spec.ts` (columns, badge, channels, row click opens the campaign).
 - **Verified (2026-12-07):** `make web-test` 13 files, **107 tests**, 0 failures; `make web-lint` clean; `make web-build` OK. Brief, approve, content and monitor screens looked at in the built-in browser on the rebuilt compose stack (desktop width only; the narrow layout was not checked). No Go change. CI for this commit: not observed.

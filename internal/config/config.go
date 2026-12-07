@@ -18,7 +18,7 @@ import (
 
 // Hard limits that other layers rely on. HardMaxAttemptsTotal mirrors the
 // CHECK (attempt_count <= 8) constraint on the deliveries table, and
-// MaxRatePerChannel is the case requirement of 100 messages/second/channel.
+// MaxRatePerChannel is the requirement of 100 messages/second/channel.
 const (
 	HardMaxAttemptsTotal = 8
 	MaxRatePerChannel    = 100

@@ -170,7 +170,7 @@ onBeforeUnmount(() => offHash())
 </template>
 
 <style>
-/* Palette after insiderone.com: dark plum ink, warm cream surface, an
+/* Palette: dark plum ink, warm cream surface, an
    orange-red accent (also as a gradient) and a teal secondary. */
 :root {
   --c-ink: #261a28;

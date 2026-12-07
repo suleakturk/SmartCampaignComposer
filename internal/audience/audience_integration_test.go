@@ -603,7 +603,7 @@ func TestPreview_MatchesIndependentGoReferenceOnSeedData(t *testing.T) {
 	ref := newReference(ds)
 
 	segments := map[string]segment.Node{
-		"case brief": {Op: segment.OpAnd, Children: []segment.Node{
+		"example brief": {Op: segment.OpAnd, Children: []segment.Node{
 			inCity("istanbul"),
 			{Field: segment.FieldCartAdd, Op: segment.OpPerformed, WithinDays: ptr(30)},
 			{Field: segment.FieldPurchase, Op: segment.OpNotPerformed, WithinDays: ptr(30)},
@@ -668,8 +668,8 @@ func TestPreview_MatchesIndependentGoReferenceOnSeedData(t *testing.T) {
 			t.Errorf("%s: a bucket is empty on the seed data: %+v", ch, c)
 		}
 	}
-	if b, _ := audience.Preview(ctx, pool, segments["case brief"], bothChannels, now); b.Matched == 0 {
-		t.Error("the case-study segment matches nobody in the seed data")
+	if b, _ := audience.Preview(ctx, pool, segments["example brief"], bothChannels, now); b.Matched == 0 {
+		t.Error("the example brief segment matches nobody in the seed data")
 	}
 }
 

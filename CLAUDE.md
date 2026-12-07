@@ -5,7 +5,7 @@ This file holds working rules and pointers only. It does not restate the design,
 
 ## What this project is
 
-The Insider One AI Developer Case Study (2026): a marketer writes a campaign brief in natural language; Claude turns it into a validated audience segment and SMS/email content; a human previews, edits and approves; approved messages go through an asynchronous queue (max 100 messages/second per channel, never the same message twice to one person, designed retries) to a mock provider; delivery status is shown live. LLM output is never executed as SQL, and no message goes through a channel the user has not consented to.
+Smart Campaign Composer: a marketer writes a campaign brief in natural language; Claude turns it into a validated audience segment and SMS/email content; a human previews, edits and approves; approved messages go through an asynchronous queue (max 100 messages/second per channel, never the same message twice to one person, designed retries) to a mock provider; delivery status is shown live. LLM output is never executed as SQL, and no message goes through a channel the user has not consented to.
 
 Shape: Go backend (`api`, `worker`, `mock-provider`, one-shot `migrate` and `seed`), PostgreSQL 17 as database and queue (`SKIP LOCKED`, no Redis), Vue 3 + TypeScript frontend behind nginx, Docker Compose, GitHub Actions CI. Full design: `docs/ARCHITECTURE.md`.
 

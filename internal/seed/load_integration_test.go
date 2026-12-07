@@ -93,7 +93,7 @@ func TestLoad_DatabaseMatchesGeneratedStats(t *testing.T) {
 	}
 	rows.Close()
 
-	// The case study's example audience exists in the database.
+	// The example brief's audience exists in the database.
 	var abandoners int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(DISTINCT user_id) FROM events c
