@@ -28,6 +28,10 @@ const canSubmit = computed(
     store.busy === null,
 )
 
+function created(iso: string): string {
+  return new Date(iso).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 function submit() {
   if (!canSubmit.value) return
   emit('create', { name: name.value.trim(), brief: brief.value.trim(), channels: [...channels.value] })
@@ -95,18 +99,74 @@ onMounted(() => void store.loadList())
     class="card"
   >
     <h2>Son kampanyalar</h2>
-    <ul class="campaign-list">
-      <li
-        v-for="c in store.campaigns"
-        :key="c.id"
-      >
-        <a
-          :href="`#/campaigns/${c.id}`"
-          @click.prevent="emit('open', c.id)"
-        >{{ c.name }}</a>
-        <span class="badge badge--muted">{{ CAMPAIGN_STATUS_LABELS[c.status] ?? c.status }}</span>
-        <span class="muted">{{ c.channels.map((ch) => CHANNEL_LABELS[ch]).join(', ') }}</span>
-      </li>
-    </ul>
+    <table
+      class="campaign-table"
+      data-test="campaign-list"
+    >
+      <thead>
+        <tr>
+          <th scope="col">
+            Kampanya
+          </th>
+          <th scope="col">
+            Durum
+          </th>
+          <th scope="col">
+            Kanallar
+          </th>
+          <th
+            scope="col"
+            class="campaign-table__date"
+          >
+            Oluşturulma
+          </th>
+          <th scope="col">
+            <span class="visually-hidden">Aç</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr
+          v-for="c in store.campaigns"
+          :key="c.id"
+          :data-campaign="c.id"
+          @click="emit('open', c.id)"
+        >
+          <td>
+            <a
+              class="campaign-table__name"
+              :href="`#/campaigns/${c.id}`"
+              @click.prevent.stop="emit('open', c.id)"
+            >{{ c.name }}</a>
+            <span
+              class="campaign-table__brief"
+              :title="c.brief"
+            >{{ c.brief }}</span>
+          </td>
+          <td>
+            <span
+              class="badge"
+              :class="`status--${c.status}`"
+            >{{ CAMPAIGN_STATUS_LABELS[c.status] ?? c.status }}</span>
+          </td>
+          <td>
+            <span
+              v-for="ch in c.channels"
+              :key="ch"
+              class="chip"
+            >{{ CHANNEL_LABELS[ch] }}</span>
+          </td>
+          <td class="campaign-table__date muted">
+            {{ created(c.created_at) }}
+          </td>
+          <td
+            class="campaign-table__open"
+            aria-hidden="true"
+          >
+            Aç →
+          </td>
+        </tr>
+      </tbody>
+    </table>
   </section>
 </template>

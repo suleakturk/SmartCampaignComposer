@@ -54,6 +54,35 @@ describe('App shell', () => {
     expect(wrapper.find('[data-test="brief"]').exists()).toBe(true)
   })
 
+  it('lists recent campaigns as a table and opens one from its row', async () => {
+    mockFetch({
+      'GET /info': () => json(200, info),
+      'GET /campaigns': () => json(200, { items: [campaign({ status: 'completed', channels: ['email'] })] }),
+      [`GET /campaigns/${CID}`]: () => json(200, campaign({ status: 'completed', channels: ['email'] })),
+      [`GET /campaigns/${CID}/stats`]: () => json(404, { error: { code: 'NOT_FOUND', message: 'x' } }),
+    })
+    const wrapper = mountApp()
+    await flush()
+    const row = wrapper.get(`[data-test="campaign-list"] tbody tr[data-campaign="${CID}"]`)
+    const cells = row.findAll('td')
+    expect(wrapper.findAll('[data-test="campaign-list"] thead th').map((th) => th.text())).toEqual([
+      'Kampanya',
+      'Durum',
+      'Kanallar',
+      'Oluşturulma',
+      'Aç',
+    ])
+    expect(cells[0]!.text()).toContain('Sepet hatırlatma')
+    expect(cells[0]!.text()).toContain('İstanbul sepet terk edenlere SEPET30')
+    expect(cells[1]!.get('.badge').classes()).toContain('status--completed')
+    expect(cells[1]!.text()).toBe('Tamamlandı')
+    expect(cells[2]!.text()).toBe('E-posta')
+    await row.trigger('click')
+    await flush()
+    expect(currentHash()).toMatch(new RegExp(`^#/campaigns/${CID}/`))
+    wrapper.unmount()
+  })
+
   it('opens the campaign of the hash and moves to its next step', async () => {
     setHash(`#/campaigns/${CID}`)
     mockFetch({

@@ -75,6 +75,7 @@ onBeforeUnmount(() => mon.stop())
       <h2>Canlı izleme</h2>
       <span
         class="badge"
+        :class="`status--${st?.status ?? c.status}`"
         data-test="campaign-status"
       >{{ CAMPAIGN_STATUS_LABELS[st?.status ?? c.status] }}</span>
       <span
