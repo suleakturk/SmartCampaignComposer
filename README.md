@@ -1,6 +1,6 @@
 # Smart Campaign Composer
 
-Insider One AI Developer Case Study (2026). A marketer writes a campaign request (brief) in natural language; Claude turns it into a validated audience segment and SMS/e-mail content; a human previews, edits and approves it; the approved messages go through an asynchronous queue to a mock provider, and delivery status is shown live.
+A marketer writes a campaign request (brief) in natural language; Claude turns it into a validated audience segment and SMS/e-mail content; a human previews, edits and approves it; the approved messages go through an asynchronous queue to a mock provider, and delivery status is shown live.
 
 > [!WARNING]
 > **This project is a demo.** The API has **no authentication**: anyone who can reach it can create, approve and cancel campaigns. The system is **not designed for real user data or real message sending**. Messages only go to a fake provider (`mock-provider`), and the customer data is generated, deterministic fake data. Do not run it in an environment reachable from the internet.
